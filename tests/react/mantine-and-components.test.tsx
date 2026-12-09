@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTranslator, type Catalogues } from "../../src/i18n/index.js";
 import {
+  AboutModal,
   OperationResult,
   RootErrorBoundary,
   ShortPath,
@@ -250,5 +251,63 @@ describe("react/rich", () => {
     expect(container.querySelectorAll("br")).toHaveLength(1);
     expect(container.textContent).toContain("{missing}");
     expect(renderRichParts(["a", "x", "b"], { x: "!" })).toHaveLength(3);
+  });
+});
+
+describe("react/AboutModal closeButtonLabel", () => {
+  it("falls back to closeLabel by default and supports a distinct header closeButtonLabel", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      wrapMantine(
+        <AboutModal
+          opened
+          onClose={onClose}
+          appName="DemoApp"
+          version="1.0.0"
+          description="Demo description."
+          repoUrl="https://github.com/example/demo"
+          onOpenExternal={() => {}}
+          labels={{
+            title: "About DemoApp",
+            githubLabel: "GitHub",
+            closeLabel: "Close",
+          }}
+        />,
+      ),
+    );
+
+    const defaultCloseButtons = screen.getAllByRole("button", { name: "Close" });
+    expect(defaultCloseButtons).toHaveLength(2);
+    expect(defaultCloseButtons[0]!.getAttribute("aria-label")).toBe("Close");
+    expect(defaultCloseButtons[1]!.textContent).toBe("Close");
+
+    rerender(
+      wrapMantine(
+        <AboutModal
+          opened
+          onClose={onClose}
+          appName="DemoApp"
+          version="1.0.0"
+          description="Demo description."
+          repoUrl="https://github.com/example/demo"
+          onOpenExternal={() => {}}
+          labels={{
+            title: "About DemoApp",
+            githubLabel: "GitHub",
+            closeLabel: "Close",
+            closeButtonLabel: "Close modal",
+          }}
+        />,
+      ),
+    );
+
+    const headerClose = screen.getByRole("button", { name: "Close modal" });
+    const footerClose = screen.getByRole("button", { name: "Close" });
+    expect(headerClose.getAttribute("aria-label")).toBe("Close modal");
+    expect(footerClose.textContent).toBe("Close");
+
+    fireEvent.click(headerClose);
+    fireEvent.click(footerClose);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

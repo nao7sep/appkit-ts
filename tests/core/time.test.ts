@@ -5,12 +5,30 @@ import {
   systemTimeZone,
   timeZoneOptions,
   utcStamp,
+  utcStampMillis,
 } from "../../src/core/index.js";
 
 describe("core/time", () => {
   it("formats UTC stamps and rejects invalid Dates", () => {
     expect(utcStamp(new Date("2026-12-09T05:06:07.890Z"))).toBe("20261209-050607-utc");
     expect(() => utcStamp(new Date(Number.NaN))).toThrow(RangeError);
+  });
+
+  it("formats millisecond UTC stamps from Date or string and rejects invalid inputs", () => {
+    expect(utcStampMillis(new Date("2026-12-09T11:15:00.123Z"))).toBe(
+      "20261209-111500-123-utc",
+    );
+    expect(utcStampMillis(new Date("2026-12-09T05:06:07.007Z"))).toBe(
+      "20261209-050607-007-utc",
+    );
+    expect(utcStampMillis("2026-12-09T05:06:07.007Z")).toBe("20261209-050607-007-utc");
+    expect(utcStampMillis("2026-12-09T13:15:00.123+02:00")).toBe(
+      "20261209-111500-123-utc",
+    );
+    expect(utcStampMillis()).toMatch(/^\d{8}-\d{6}-\d{3}-utc$/);
+    expect(() => utcStampMillis(new Date(Number.NaN))).toThrow(RangeError);
+    expect(() => utcStampMillis("not-a-date")).toThrow(RangeError);
+    expect(() => utcStampMillis("")).toThrow(RangeError);
   });
 
   it("validates IANA time zones and resolves systemTimeZone", () => {

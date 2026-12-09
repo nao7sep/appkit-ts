@@ -108,6 +108,65 @@ describe("node/backup-store conventions and extensions", () => {
     expect(aiBlob.response).toBeUndefined();
   });
 
+  it("normalizes caller string timestamps to canonical ISO-8601 UTC ms and falls back on invalid values", async () => {
+    const root = await makeTempDir();
+    const backupsDir = join(root, "backups");
+    const fallbackNow = "2026-12-09T05:00:00.000Z";
+    const store = createBackupStore({
+      backupsDir,
+      session: "20261209-050500-utc",
+      now: () => new Date(fallbackNow),
+    });
+
+    await store.recordFile({
+      logicalPath: "docs/plus-zero.md",
+      bytes: "a",
+      time: "2026-12-09T04:30:00+00:00",
+    });
+    await store.recordFile({
+      logicalPath: "docs/seconds-only.md",
+      bytes: "b",
+      time: "2026-12-09T04:31:00Z",
+    });
+    await store.recordFile({
+      logicalPath: "docs/invalid-str.md",
+      bytes: "c",
+      time: "not-a-valid-timestamp",
+    });
+    await store.recordFile({
+      logicalPath: "docs/invalid-date.md",
+      bytes: "d",
+      time: new Date(Number.NaN),
+    });
+    await store.recordAiExchange({
+      provider: "openai",
+      model: "gpt-6.2",
+      time: "2026-12-09T13:32:05.007+09:00",
+      request: { ok: true },
+    });
+    await store.recordAiExchange({
+      provider: "openai",
+      model: "gpt-6.2",
+      time: "garbage",
+      request: { ok: false },
+    });
+    await store.close({ drain: true });
+
+    const entries = (await readFile(store.manifestPath()!, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { time: string; path?: string; kind: string });
+
+    expect(entries.map((entry) => entry.time)).toEqual([
+      "2026-12-09T04:30:00.000Z",
+      "2026-12-09T04:31:00.000Z",
+      fallbackNow,
+      fallbackNow,
+      "2026-12-09T04:32:05.007Z",
+      fallbackNow,
+    ]);
+  });
+
   it("stores ai_exchange payload directly without double-wrapping", async () => {
     const root = await makeTempDir();
     const backupsDir = join(root, "backups");

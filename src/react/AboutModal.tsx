@@ -34,6 +34,8 @@ export interface AboutModalLabels {
   readonly githubLabel: string;
   readonly developerLabel?: string;
   readonly closeLabel: string;
+  /** Optional accessible label for the header close button (defaults to `closeLabel`). */
+  readonly closeButtonLabel?: string;
   /** Optional localized legal line overriding `copyright` + `license`. */
   readonly copyrightLine?: string;
   /** Optional formatter for link open errors; receives masked error detail and target (`"repo"` or `"profile"`). */
@@ -137,7 +139,7 @@ export function AboutModal({
       titleHidden
       borderless
       widthCap={460}
-      closeButtonLabel={labels.closeLabel}
+      closeButtonLabel={labels.closeButtonLabel ?? labels.closeLabel}
       fallbackFocus={fallbackFocus}
       footer={
         <Button variant="default" data-autofocus onClick={onClose}>

@@ -177,8 +177,13 @@ async function storeBlobFromFile(
 }
 
 function freezeInputTime(time: string | Date | undefined): string | undefined {
-  if (typeof time === "string") return time;
-  if (time instanceof Date) return time.toISOString();
+  if (typeof time === "string") {
+    const parsed = new Date(time);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+  }
+  if (time instanceof Date) {
+    return Number.isNaN(time.getTime()) ? undefined : time.toISOString();
+  }
   return undefined;
 }
 
@@ -634,11 +639,12 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
         snapshotError = error;
         hasSnapshotError = true;
       }
+      const capturedTime = freezeInputTime(input.time);
       const meta = {
         provider: input.provider,
         model: input.model,
         ...(input.operation !== undefined ? { operation: input.operation } : {}),
-        ...(input.time !== undefined ? { time: freezeInputTime(input.time) } : {}),
+        ...(capturedTime !== undefined ? { time: capturedTime } : {}),
         ...(sanitizedExtraData !== undefined ? { data: sanitizedExtraData } : {}),
       };
       return enqueue("ai_exchange", async () => {

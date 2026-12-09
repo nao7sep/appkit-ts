@@ -1,0 +1,111 @@
+{
+  "name": "appkit-ts",
+  "version": "0.1.0",
+  "description": "Shared TypeScript foundation with strict runtime-isolated subpath exports for core, counts, React/Mantine, Node.js, and Electron.",
+  "author": {
+    "name": "Yoshinao Inoguchi",
+    "email": "yoshinao@inoguchi.com",
+    "url": "https://github.com/nao7sep"
+  },
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "npm@12.2.2",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "exports": {
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./counts": {
+      "types": "./dist/counts/index.d.ts",
+      "import": "./dist/counts/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "import": "./dist/node/index.js"
+    },
+    "./electron": {
+      "types": "./dist/electron/index.d.ts",
+      "import": "./dist/electron/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist *.tsbuildinfo tsconfig.*.tsbuildinfo",
+    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.test.json",
+    "test": "npm run typecheck && vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@mantine/core": ">=9.0.0",
+    "@mantine/hooks": ">=9.0.0",
+    "electron": ">=40.0.0",
+    "i18next": ">=25.0.0",
+    "lucide-react": ">=1.0.0",
+    "react": ">=19.0.0",
+    "react-dom": ">=19.0.0",
+    "twitter-text": ">=3.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@mantine/core": {
+      "optional": true
+    },
+    "@mantine/hooks": {
+      "optional": true
+    },
+    "electron": {
+      "optional": true
+    },
+    "i18next": {
+      "optional": true
+    },
+    "lucide-react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "twitter-text": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@mantine/core": "^9.9.0",
+    "@mantine/hooks": "^9.9.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/twitter-text": "^3.1.10",
+    "@vitest/coverage-v8": "^5.1.2",
+    "electron": "^45.6.1",
+    "i18next": "^27.2.11",
+    "jsdom": "^31.0.0",
+    "lucide-react": "^1.72.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "twitter-text": "^3.1.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "core-js@2.6.12": false,
+    "fsevents@2.3.3": false
+  }
+}

@@ -1,0 +1,169 @@
+export type NavDirection =
+  | "next"
+  | "prev"
+  | "first"
+  | "last"
+  | "page-next"
+  | "page-prev";
+
+/**
+ * Compute the next clamped roving-focus index in a composite widget (listbox,
+ * tablist, toolbar, segmented group). Never wraps around boundaries.
+ */
+export function nextIndex(
+  direction: NavDirection,
+  current: number,
+  length: number,
+  pageStep = 1,
+): number {
+  if (length <= 0) return -1;
+  const last = length - 1;
+  const step = Math.max(1, Math.trunc(pageStep));
+
+  switch (direction) {
+    case "first":
+      return 0;
+    case "last":
+      return last;
+    case "next":
+      return current < 0 ? 0 : Math.min(last, current + 1);
+    case "prev":
+      return current < 0 ? last : Math.max(0, current - 1);
+    case "page-next":
+      return current < 0 ? 0 : Math.min(last, current + step);
+    case "page-prev":
+      return current < 0 ? last : Math.max(0, current - step);
+  }
+}
+
+export interface CompositeIndexInput {
+  readonly ids: readonly string[];
+  readonly focusedId?: string | null;
+  readonly activeId?: string | null;
+  readonly selectedId?: string | null;
+}
+
+/**
+ * Locate the current composite index by checking focused, then active, then
+ * selected item IDs against `ids`.
+ */
+export function currentCompositeIndex({
+  ids,
+  focusedId,
+  activeId,
+  selectedId,
+}: CompositeIndexInput): number {
+  for (const candidate of [focusedId, activeId, selectedId]) {
+    if (candidate == null) continue;
+    const index = ids.indexOf(candidate);
+    if (index >= 0) return index;
+  }
+  return -1;
+}
+
+/**
+ * Pick the focus target ID after removing the item previously at `removedIndex`:
+ * prefer the item that shifted into `removedIndex`, else the previous item, else `null`.
+ */
+export function removalFocusTargetId(
+  remainingIds: readonly string[],
+  removedIndex: number,
+): string | null {
+  if (remainingIds.length === 0) return null;
+  const clamped = Math.max(0, Math.min(removedIndex, remainingIds.length - 1));
+  return remainingIds[clamped] ?? null;
+}
+
+export const ZOOM_LEVELS = [
+  0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.7, 2.0, 2.4, 2.9, 3.5, 4.2, 5.0,
+] as const;
+
+export const ZOOM_DEFAULT = 1.0;
+export const ZOOM_MIN = ZOOM_LEVELS[0];
+export const ZOOM_MAX = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
+
+function nearestZoomIndex(current: number): number {
+  let bestIndex = 0;
+  let bestDistance = Math.abs(ZOOM_LEVELS[0] - current);
+  for (let i = 1; i < ZOOM_LEVELS.length; i += 1) {
+    const distance = Math.abs(ZOOM_LEVELS[i]! - current);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
+export function stepZoomIn(current: number): number {
+  const index = nearestZoomIndex(current);
+  return ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, index + 1)]!;
+}
+
+export function stepZoomOut(current: number): number {
+  const index = nearestZoomIndex(current);
+  return ZOOM_LEVELS[Math.max(0, index - 1)]!;
+}
+
+export interface ZoomKeyEventLike {
+  readonly key: string;
+  readonly code: string;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+}
+
+export function hasPrimaryModifier(
+  event: Pick<ZoomKeyEventLike, "metaKey" | "ctrlKey" | "altKey">,
+  isApple: boolean,
+): boolean {
+  if (event.altKey) return false;
+  return isApple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/**
+ * Match zoom-in shortcuts, including WebKit reporting unshifted keys on
+ * Cmd+Shift+Equal (US) and Cmd+Shift+Semicolon (JIS).
+ */
+export function isZoomInKey(event: ZoomKeyEventLike, isApple: boolean): boolean {
+  if (!hasPrimaryModifier(event, isApple)) return false;
+  if (event.key === "+") return true;
+  return (
+    event.shiftKey &&
+    (event.code === "Equal" || event.code === "Semicolon")
+  );
+}
+
+export function isZoomOutKey(event: ZoomKeyEventLike, isApple: boolean): boolean {
+  return hasPrimaryModifier(event, isApple) && event.key === "-";
+}
+
+/**
+ * Match zoom-reset shortcuts (`0` or `Digit0` for AZERTY keyboards where `0`
+ * sits on the shifted layer).
+ */
+export function isZoomResetKey(event: ZoomKeyEventLike, isApple: boolean): boolean {
+  if (!hasPrimaryModifier(event, isApple)) return false;
+  return event.key === "0" || event.code === "Digit0";
+}
+
+export function modifierWord(isApple: boolean): "Cmd" | "Ctrl" {
+  return isApple ? "Cmd" : "Ctrl";
+}
+
+const KEY_DISPLAY: Readonly<Record<string, string>> = {
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  " ": "Space",
+  ",": "Comma",
+  "/": "Slash",
+};
+
+export function formatShortcutKey(key: string): string {
+  const mapped = KEY_DISPLAY[key];
+  if (mapped !== undefined) return mapped;
+  return key.length === 1 ? key.toUpperCase() : key;
+}

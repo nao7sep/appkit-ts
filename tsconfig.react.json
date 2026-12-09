@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src/react",
+    "outDir": "./dist/react",
+    "tsBuildInfoFile": "./tsconfig.react.tsbuildinfo",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "jsx": "react-jsx"
+  },
+  "include": ["src/react/**/*.ts", "src/react/**/*.tsx"],
+  "references": [
+    { "path": "./tsconfig.core.json" }
+  ]
+}

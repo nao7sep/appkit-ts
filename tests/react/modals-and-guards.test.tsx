@@ -1,0 +1,341 @@
+// @vitest-environment jsdom
+import { MantineProvider } from "@mantine/core";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode, useState } from "react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  AboutModal,
+  AppModal,
+  createAppMantineTheme,
+  denyUnhandledExternalDrop,
+  installExternalDropGuard,
+  installWebkitImeEscapeGuard,
+  isComposingEvent,
+  useComposing,
+} from "../../src/react/index.js";
+import { installJsdomPolyfills } from "./setup-dom.js";
+
+beforeAll(() => {
+  installJsdomPolyfills();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const theme = createAppMantineTheme();
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe("react/AppModal", () => {
+  it("closes only the topmost modal on Escape and respects closeDisabled", () => {
+    const closeFirst = vi.fn();
+    const closeSecond = vi.fn();
+
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={closeFirst} title="First">
+          <p>First body</p>
+        </AppModal>
+        <AppModal opened onClose={closeSecond} title="Second">
+          <p>Second body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closeSecond).toHaveBeenCalledTimes(1);
+    expect(closeFirst).not.toHaveBeenCalled();
+
+    // When top modal has closeDisabled, Escape does not close either modal.
+    rerender(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={closeFirst} title="First">
+          <p>First body</p>
+        </AppModal>
+        <AppModal opened onClose={closeSecond} title="Second" closeDisabled>
+          <p>Second body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closeSecond).toHaveBeenCalledTimes(1);
+    expect(closeFirst).not.toHaveBeenCalled();
+  });
+
+  it("captures and restores opener focus on close, unmount, and in React StrictMode", async () => {
+    function Harness() {
+      const [opened, setOpened] = useState(false);
+      return (
+        <MantineProvider theme={theme}>
+          <button type="button" onClick={() => setOpened(true)}>
+            Open dialog
+          </button>
+          <AppModal opened={opened} onClose={() => setOpened(false)} title="Demo">
+            <button type="button" onClick={() => setOpened(false)}>
+              Done
+            </button>
+          </AppModal>
+        </MantineProvider>
+      );
+    }
+
+    render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Open dialog" });
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    await flushMicrotasks();
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("uses fallbackFocus when opener is removed before modal unmounts", async () => {
+    const fallback = document.createElement("button");
+    fallback.textContent = "Fallback";
+    document.body.appendChild(fallback);
+
+    const transient = document.createElement("button");
+    transient.textContent = "Transient";
+    document.body.appendChild(transient);
+    transient.focus();
+
+    const { unmount } = render(
+      <MantineProvider theme={theme}>
+        <AppModal
+          opened
+          onClose={() => {}}
+          title="Unmounted open"
+          fallbackFocus={() => fallback}
+        >
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    transient.remove();
+    unmount();
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(fallback);
+
+    fallback.remove();
+  });
+});
+
+describe("react/AboutModal", () => {
+  it("handles race-safe per-link errors without letting stale failures overwrite newer successes", async () => {
+    let rejectFirst!: (err: Error) => void;
+    const onOpenExternal = vi
+      .fn<(url: string) => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened
+          onClose={() => {}}
+          appName="DemoApp"
+          version="1.2.3"
+          description="Short summary."
+          repoUrl="https://github.com/nao7sep/demo"
+          onOpenExternal={onOpenExternal}
+          labels={{
+            title: "About DemoApp",
+            githubLabel: "GitHub",
+            developerLabel: "X (@nao7sep)",
+            closeLabel: "Close",
+            linkError: (detail) => `Could not open link: ${detail}`,
+          }}
+        />
+      </MantineProvider>,
+    );
+
+    const githubBtn = screen.getByRole("button", { name: "GitHub" });
+    fireEvent.click(githubBtn);
+    fireEvent.click(githubBtn);
+
+    await act(async () => {
+      await Promise.resolve();
+      rejectFirst(new Error("stale failure"));
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Now test a real failure followed by clearing on close.
+    onOpenExternal.mockRejectedValueOnce(new Error("blocked"));
+    fireEvent.click(screen.getByRole("button", { name: "X (@nao7sep)" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("alert").textContent).toContain("blocked");
+
+    rerender(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened={false}
+          onClose={() => {}}
+          appName="DemoApp"
+          version="1.2.3"
+          description="Short summary."
+          repoUrl="https://github.com/nao7sep/demo"
+          onOpenExternal={onOpenExternal}
+          labels={{
+            title: "About DemoApp",
+            githubLabel: "GitHub",
+            developerLabel: "X (@nao7sep)",
+            closeLabel: "Close",
+            linkError: (detail) => `Could not open link: ${detail}`,
+          }}
+        />
+      </MantineProvider>,
+    );
+  });
+});
+
+describe("react/ime", () => {
+  it("detects isComposing & keyCode 229 and stops Escape during WebKit IME window", () => {
+    expect(isComposingEvent(new KeyboardEvent("keydown", { isComposing: true }))).toBe(true);
+    const legacy = new KeyboardEvent("keydown", { key: "Process" });
+    Object.defineProperty(legacy, "keyCode", { value: 229 });
+    expect(isComposingEvent(legacy)).toBe(true);
+
+    const frames: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = (cb) => {
+      frames.push(cb);
+      return frames.length;
+    };
+    globalThis.cancelAnimationFrame = () => {};
+
+    try {
+      const target = new EventTarget();
+      const unsub1 = installWebkitImeEscapeGuard(target);
+      const unsub2 = installWebkitImeEscapeGuard(target);
+
+      const seenEscapes: string[] = [];
+      target.addEventListener("keydown", (e) => {
+        seenEscapes.push((e as KeyboardEvent).key);
+      });
+
+      target.dispatchEvent(new Event("compositionstart"));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(seenEscapes).toHaveLength(0);
+
+      // Post-compositionend trailing Escape before rAF is still stopped.
+      target.dispatchEvent(new Event("compositionend"));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(seenEscapes).toHaveLength(0);
+
+      // After rAF completes, Escape propagates normally.
+      frames.forEach((cb) => cb(0));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(seenEscapes).toEqual(["Escape"]);
+
+      // Guard stays active until all refcounted callers unsubscribe.
+      unsub1();
+      target.dispatchEvent(new Event("compositionstart"));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(seenEscapes).toEqual(["Escape"]);
+
+      unsub2();
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(seenEscapes).toEqual(["Escape", "Escape"]);
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+    }
+  });
+
+  it("tracks composition state via useComposing hook", () => {
+    let refValue = false;
+    function InputHarness() {
+      const { composingRef, handlers } = useComposing();
+      return (
+        <input
+          aria-label="ime-input"
+          {...handlers}
+          onKeyDown={() => {
+            refValue = Boolean(composingRef.current);
+          }}
+        />
+      );
+    }
+
+    render(<InputHarness />);
+    const input = screen.getByLabelText("ime-input");
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(refValue).toBe(true);
+  });
+});
+
+describe("react/externalDrop", () => {
+  it("denies file drops everywhere, allows non-file drops in editable inputs, and cleans up", () => {
+    const input = document.createElement("input");
+    input.type = "text";
+    document.body.appendChild(input);
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    document.body.appendChild(checkbox);
+
+    const makeDragEvent = (target: EventTarget, types: string[]) => {
+      const event = new Event("dragover", { cancelable: true }) as DragEvent;
+      Object.defineProperty(event, "target", { value: target });
+      Object.defineProperty(event, "dataTransfer", {
+        value: { types, items: [], dropEffect: "copy" },
+      });
+      return event;
+    };
+
+    // File drop on text input -> prevented
+    const fileOnInput = makeDragEvent(input, ["Files"]);
+    denyUnhandledExternalDrop(fileOnInput);
+    expect(fileOnInput.defaultPrevented).toBe(true);
+    expect(fileOnInput.dataTransfer?.dropEffect).toBe("none");
+
+    // Plain text drop on text input -> allowed
+    const textOnInput = makeDragEvent(input, ["text/plain"]);
+    denyUnhandledExternalDrop(textOnInput);
+    expect(textOnInput.defaultPrevented).toBe(false);
+
+    // Plain text drop on checkbox -> prevented
+    const textOnCheckbox = makeDragEvent(checkbox, ["text/plain"]);
+    denyUnhandledExternalDrop(textOnCheckbox);
+    expect(textOnCheckbox.defaultPrevented).toBe(true);
+
+    const target = new EventTarget();
+    const unsub = installExternalDropGuard(target);
+    const ev = new Event("drop", { cancelable: true });
+    target.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    unsub();
+    const evAfter = new Event("drop", { cancelable: true });
+    target.dispatchEvent(evAfter);
+    expect(evAfter.defaultPrevented).toBe(false);
+
+    input.remove();
+    checkbox.remove();
+  });
+});

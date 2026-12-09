@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import {
+  REDACTED,
+  errorDetail,
+  maskCredentials,
+  sanitizeSecrets,
+  serializeError,
+} from "../../src/core/index.js";
+
+describe("core/credentials", () => {
+  it("masks explicit secrets (longest-first, min length 8) and common credential patterns", () => {
+    expect(
+      maskCredentials("secret=my-super-secret-value-123 and short=abc", [
+        "my-super",
+        "my-super-secret-value-123",
+        "abc",
+      ]),
+    ).toBe(`secret=${REDACTED} and short=abc`);
+
+    expect(maskCredentials("https://alice:hunter2@example.com/path")).toBe(
+      `https://${REDACTED}@example.com/path`,
+    );
+    const maskedUrl = maskCredentials(
+      "https://api.test/v1?api_key=XYZ123456&ok=1&X-Amz-Signature=deadbeef",
+    );
+    expect(maskedUrl).toBe(
+      `https://api.test/v1?api_key=${REDACTED}&ok=1&X-Amz-Signature=${REDACTED}`,
+    );
+    expect(maskCredentials(maskedUrl)).toBe(maskedUrl);
+    expect(maskCredentials("Authorization: Bearer tok_1234567890")).toBe(
+      `Authorization: Bearer ${REDACTED}`,
+    );
+    expect(maskCredentials('{"x-api-key": "sk-ant-api03-abcdef123456"}')).toBe(
+      `{"x-api-key": "${REDACTED}"}`,
+    );
+    expect(maskCredentials("Cookie: session=secretvalue; theme=dark")).toBe(
+      `Cookie: ${REDACTED}`,
+    );
+  });
+
+  it("recursively sanitizes objects, headers, Maps, Sets, BigInt, binary views, and cycles", () => {
+    const cyclic: Record<string, unknown> = {
+      authorization: "Bearer raw-token-999999",
+      api_key: "top-secret-key-999",
+      nested: { note: "uses my-secret-token-42" },
+      big: 42n,
+      bytes: new Uint8Array([1, 2, 3]),
+      map: new Map([["x-api-key", "hidden"], ["safe", "ok"]]),
+      set: new Set(["my-secret-token-42"]),
+    };
+    cyclic.self = cyclic;
+
+    const sanitized = sanitizeSecrets(cyclic, ["my-secret-token-42"]) as Record<string, unknown>;
+    const json = JSON.stringify(sanitized);
+    expect(json).not.toContain("raw-token-999999");
+    expect(json).not.toContain("top-secret-key-999");
+    expect(json).not.toContain("my-secret-token-42");
+    expect(sanitized.authorization).toBe(`Bearer ${REDACTED}`);
+    expect(sanitized.api_key).toBe(REDACTED);
+    expect(sanitized.self).toBe("[circular]");
+    expect(sanitized.big).toBe("42n");
+    expect(sanitized.bytes).toBe("[Uint8Array bytes=3]");
+    expect((sanitized.map as Record<string, unknown>)["x-api-key"]).toBe(REDACTED);
+  });
+
+  it("serializes Error, cause, AggregateError, and circular Error causes", () => {
+    const inner = new Error("inner failure");
+    const outer = new Error("outer failure", { cause: inner });
+    const serialized = serializeError(outer);
+    expect(serialized.name).toBe("Error");
+    expect(serialized.message).toBe("outer failure");
+    expect((serialized.cause as Record<string, unknown>).message).toBe("inner failure");
+
+    const agg = new AggregateError([inner], "multi");
+    const aggSerialized = serializeError(agg);
+    expect(Array.isArray(aggSerialized.errors)).toBe(true);
+    expect((aggSerialized.errors as Array<Record<string, unknown>>)[0]?.message).toBe(
+      "inner failure",
+    );
+
+    const a = new Error("loop") as Error & { cause?: unknown };
+    a.cause = a;
+    expect((serializeError(a).cause as Record<string, unknown>).circular).toBe(true);
+  });
+
+  it("extracts masked concise errorDetail stripping trailing stack lines", () => {
+    const err = new Error("Failed with Bearer secret_token_12345\n    at foo (bar.ts:1:1)");
+    expect(errorDetail(err)).toBe(`Failed with Bearer ${REDACTED}`);
+    expect(errorDetail({ message: "api_key=topsecret123" })).toBe(`api_key=${REDACTED}`);
+  });
+});

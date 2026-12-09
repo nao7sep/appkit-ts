@@ -75,7 +75,7 @@ function isVisibleDropdownElement(el: Element): boolean {
 function hasOpenDropdownForModal(contentEl: HTMLElement | null): boolean {
   if (typeof document !== "undefined") {
     const candidates = document.querySelectorAll(
-      '.mantine-Popover-dropdown, [data-menu-dropdown], [role="menu"], [role="listbox"]',
+      '.mantine-Popover-dropdown, [data-menu-dropdown], [data-combobox-dropdown], [role="menu"]',
     );
     for (const candidate of candidates) {
       if (isVisibleDropdownElement(candidate)) {

@@ -8,6 +8,7 @@ export type ModelTier = (typeof MODEL_TIERS)[number];
 export interface ThinkingSpec {
   readonly values: readonly string[];
   readonly default: string;
+  readonly [key: string]: unknown;
 }
 
 export interface CatalogModel {
@@ -73,7 +74,7 @@ function validateThinkingSpec(raw: unknown, modelId: string): ThinkingSpec | nul
       `Invalid thinking.default "${String(raw.default)}" for model "${modelId}": must appear in thinking.values.`,
     );
   }
-  return { values, default: raw.default };
+  return { ...raw, values, default: raw.default };
 }
 
 /**

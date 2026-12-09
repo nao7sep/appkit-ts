@@ -67,7 +67,6 @@
     "@mantine/hooks": ">=9.0.0",
     "electron": ">=40.0.0",
     "i18next": ">=25.0.0",
-    "lucide-react": ">=1.0.0",
     "react": ">=19.0.0",
     "react-dom": ">=19.0.0",
     "twitter-text": ">=3.1.0"
@@ -83,9 +82,6 @@
       "optional": true
     },
     "i18next": {
-      "optional": true
-    },
-    "lucide-react": {
       "optional": true
     },
     "react": {
@@ -110,7 +106,6 @@
     "electron": "^45.6.1",
     "i18next": "^27.2.11",
     "jsdom": "^31.0.0",
-    "lucide-react": "^1.72.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "twitter-text": "^3.1.0",

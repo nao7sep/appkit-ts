@@ -121,6 +121,24 @@ describe("react/RootErrorBoundary", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(onReload).toHaveBeenCalledTimes(1);
+
+    // Dynamic labels callback resolves at crash time (e.g. after language switch)
+    cleanup();
+    let currentLang = "en";
+    currentLang = "ja";
+    render(
+      <RootErrorBoundary
+        labels={() => ({
+          heading: currentLang === "ja" ? "エラーが発生しました" : "Error",
+          reloadLabel: currentLang === "ja" ? "再読み込み" : "Reload",
+        })}
+      >
+        <Boom />
+      </RootErrorBoundary>,
+    );
+    expect(screen.getByRole("heading").textContent).toBe("エラーが発生しました");
+    expect(screen.getByRole("button", { name: "再読み込み" })).toBeTruthy();
+
     consoleError.mockRestore();
   });
 });

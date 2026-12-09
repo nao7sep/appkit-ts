@@ -125,11 +125,13 @@ export function hasPrimaryModifier(
 /**
  * Match zoom-in shortcuts, including plain `Cmd/Ctrl+=`, `+`, and WebKit
  * reporting unshifted keys on Cmd+Shift+Equal (US) and Cmd+Shift+Semicolon (JIS).
+ * Unshifted `code === "Equal"` without `key === "="` is deliberately excluded so
+ * non-US layouts (such as JIS `^` or QWERTZ `´`) do not trigger zoom-in.
  */
 export function isZoomInKey(event: ZoomKeyEventLike, isApple: boolean): boolean {
   if (!hasPrimaryModifier(event, isApple)) return false;
-  if (event.key === "+" || event.key === "=" || event.code === "Equal") return true;
-  return event.shiftKey && event.code === "Semicolon";
+  if (event.key === "+" || event.key === "=") return true;
+  return event.shiftKey && (event.code === "Equal" || event.code === "Semicolon");
 }
 
 export function isZoomOutKey(event: ZoomKeyEventLike, isApple: boolean): boolean {

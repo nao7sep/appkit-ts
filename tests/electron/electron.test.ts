@@ -198,6 +198,31 @@ describe("electron/message-dialog", () => {
     });
     cancelOpenMessageDialogs();
     expect(await pendingNoCancel).toBe(-1);
+
+    // Caller-supplied AbortSignal aborts dialog cleanly (both live and pre-aborted)
+    const callerAbort = new AbortController();
+    mockShowMessageBox.mockImplementationOnce(() => new Promise(() => {}));
+    const pendingWithSignal = showMessageDialog({
+      title: "Wait",
+      message: "Still open",
+      buttons: ["OK", "Cancel"],
+      cancelId: 1,
+      signal: callerAbort.signal,
+    });
+    callerAbort.abort();
+    expect(await pendingWithSignal).toBe(1);
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const callsBefore = mockShowMessageBox.mock.calls.length;
+    expect(
+      await showMessageDialog({
+        title: "Skipped",
+        message: "Already aborted",
+        signal: preAborted.signal,
+      }),
+    ).toBe(-1);
+    expect(mockShowMessageBox.mock.calls.length).toBe(callsBefore);
   });
 });
 

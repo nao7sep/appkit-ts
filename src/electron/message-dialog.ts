@@ -11,7 +11,16 @@ export interface MessageDialogOptions {
   readonly detail?: string;
   readonly buttons?: readonly string[];
   readonly defaultId?: number;
+  /**
+   * Button index returned when the user dismisses the dialog (Escape / close).
+   *
+   * **Important for localized multi-button dialogs:** Electron only auto-detects
+   * English `"Cancel"` / `"No"` button captions when `cancelId` is omitted.
+   * Always pass an explicit `cancelId` for translated multi-button prompts.
+   */
   readonly cancelId?: number;
+  /** Optional caller-controlled AbortSignal to dismiss this dialog programmatically. */
+  readonly signal?: AbortSignal;
   /** Explicit owner window if already known; when omitted, picks focused/visible window. */
   readonly owner?: BrowserWindow | null;
   /** Optional preferred fallback window (e.g. main window) when no window is focused. */
@@ -53,7 +62,7 @@ export function messageDialogOwner(
 /**
  * Cancel all currently open native message dialogs shown through
  * `showMessageDialog`, aborting their native sheets and resolving each call
- * with its `cancelId`.
+ * with its explicit `cancelId`, or `-1` when `cancelId` was omitted.
  */
 export function cancelOpenMessageDialogs(): void {
   for (const cancel of [...openDialogs]) {
@@ -63,12 +72,15 @@ export function cancelOpenMessageDialogs(): void {
 
 /**
  * Show a native Electron message box with `noLink: true`, automatic visible
- * owner selection, `AbortController` support for `cancelOpenMessageDialogs()`,
- * and bounds-checked button response resolution.
+ * owner selection, `AbortController` support (both per-call `options.signal`
+ * and global `cancelOpenMessageDialogs()`), and bounds-checked button response
+ * resolution.
  *
  * `cancelId` is forwarded to Electron only when explicitly supplied so
- * Electron's own Cancel/No detection remains intact; when aborted via
- * `cancelOpenMessageDialogs()`, resolves to `options.cancelId ?? -1`.
+ * Electron's own English `"Cancel"` / `"No"` detection remains intact;
+ * translated multi-button dialogs must always pass an explicit `cancelId`.
+ * When aborted via `options.signal` or `cancelOpenMessageDialogs()`, resolves
+ * to `options.cancelId ?? -1`.
  */
 export async function showMessageDialog(
   options: MessageDialogOptions,
@@ -77,6 +89,10 @@ export async function showMessageDialog(
     options.buttons && options.buttons.length > 0 ? [...options.buttons] : ["OK"];
   const defaultId = options.defaultId ?? 0;
   const abortedResult = options.cancelId ?? -1;
+
+  if (options.signal?.aborted) {
+    return abortedResult;
+  }
 
   const owner =
     options.owner !== undefined
@@ -111,6 +127,7 @@ export async function showMessageDialog(
       if (settled) return;
       settled = true;
       openDialogs.delete(cancel);
+      options.signal?.removeEventListener("abort", cancel);
       fn();
     };
 
@@ -120,6 +137,7 @@ export async function showMessageDialog(
     };
 
     openDialogs.add(cancel);
+    options.signal?.addEventListener("abort", cancel, { once: true });
 
     const shown = owner
       ? dialog.showMessageBox(owner, boxOptions)

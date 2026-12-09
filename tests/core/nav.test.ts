@@ -63,8 +63,10 @@ describe("core/nav", () => {
 
     const base = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
     expect(isZoomInKey({ ...base, key: "+", code: "Equal" }, true)).toBe(true);
-    // Plain Cmd+= (without Shift) is also zoom-in
+    // Plain Cmd+= (without Shift) is also zoom-in, but JIS `^` / QWERTZ `´` on Equal without Shift are not
     expect(isZoomInKey({ ...base, key: "=", code: "Equal" }, true)).toBe(true);
+    expect(isZoomInKey({ ...base, key: "^", code: "Equal" }, true)).toBe(false);
+    expect(isZoomInKey({ ...base, key: "´", code: "Equal" }, true)).toBe(false);
     // WebKit JIS Shift+Semicolon & US Shift+Equal with unshifted key
     expect(
       isZoomInKey({ ...base, shiftKey: true, key: ";", code: "Semicolon" }, true),

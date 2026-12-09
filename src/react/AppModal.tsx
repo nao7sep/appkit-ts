@@ -54,10 +54,32 @@ function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
   return true;
 }
 
+function isVisibleDropdownElement(el: Element): boolean {
+  if (el.hasAttribute("hidden")) return false;
+  if (el.closest('[aria-hidden="true"]')) return false;
+  if (el instanceof HTMLElement) {
+    if (el.style.display === "none" || el.style.visibility === "hidden") {
+      return false;
+    }
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function hasOpenDropdownForModal(contentEl: HTMLElement | null): boolean {
   if (typeof document !== "undefined") {
-    if (document.querySelector("[data-mantine-dropdown], [data-menu-dropdown]")) {
-      return true;
+    const candidates = document.querySelectorAll(
+      '.mantine-Popover-dropdown, [data-menu-dropdown], [role="menu"], [role="listbox"]',
+    );
+    for (const candidate of candidates) {
+      if (isVisibleDropdownElement(candidate)) {
+        return true;
+      }
     }
   }
   if (contentEl) {
@@ -312,7 +334,7 @@ export function AppModal({
           </Modal.Body>
 
           {footer ? (
-            <div
+            <footer
               style={{
                 flexShrink: 0,
                 padding: "0.75rem 1.25rem",
@@ -325,7 +347,7 @@ export function AppModal({
               }}
             >
               {footer}
-            </div>
+            </footer>
           ) : null}
         </ModalNestingContext.Provider>
       </Modal.Content>

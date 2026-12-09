@@ -30,9 +30,32 @@ describe("core/credentials", () => {
     expect(maskCredentials("Authorization: Bearer tok_1234567890")).toBe(
       `Authorization: Bearer ${REDACTED}`,
     );
-    expect(maskCredentials("Authorization: AWS4-HMAC-SHA256 Credential=abc/123")).toBe(
-      `Authorization: AWS4-HMAC-SHA256 ${REDACTED}`,
+    expect(
+      maskCredentials(
+        "Authorization: AWS4-HMAC-SHA256 Credential=AKIA123/20261209/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=deadbeefcafebabe",
+      ),
+    ).toBe(`Authorization: AWS4-HMAC-SHA256 ${REDACTED}`);
+    expect(
+      maskCredentials(
+        'Authorization: Digest username="Mufasa", realm="test", response="dcd98b7102dd2f0e8b11d0f600bfb0c093"',
+      ),
+    ).toBe(`Authorization: Digest ${REDACTED}`);
+    // Quoted JSON authorization does not swallow sibling keys
+    expect(
+      maskCredentials('{"authorization": "Bearer tok_1234567890", "status": "ok"}'),
+    ).toBe(`{"authorization": "Bearer ${REDACTED}", "status": "ok"}`);
+    // Bare token/secret/sig/signature, escaped-quote values, and quoted cookies
+    expect(
+      maskCredentials("token=tok123 secret=sec456 sig=aaa signature=bbb"),
+    ).toBe(
+      `token=${REDACTED} secret=${REDACTED} sig=${REDACTED} signature=${REDACTED}`,
     );
+    expect(maskCredentials('password=\\"secret with spaces\\" ok=1')).toBe(
+      `password=\\"${REDACTED}\\" ok=1`,
+    );
+    expect(
+      maskCredentials('{"cookie": "sid=abc", "set-cookie": "sid=def", "ok": true}'),
+    ).toBe(`{"cookie": "${REDACTED}", "set-cookie": "${REDACTED}", "ok": true}`);
     // Scheme-less authorization values must redact completely (never leak first token).
     expect(maskCredentials("authorization: sk_live_abc123 expired")).toBe(
       `authorization: ${REDACTED}`,
@@ -60,6 +83,10 @@ describe("core/credentials", () => {
     const cyclic: Record<string, unknown> = {
       authorization: "Bearer raw-token-999999",
       api_key: "top-secret-key-999",
+      "x-amz-signature": "aws-sig-123",
+      "x-goog-signature": "goog-sig-456",
+      signature: "raw-sig-789",
+      sig: "short-sig",
       nested: { note: "uses my-secret-token-42" },
       big: 42n,
       bytes: new Uint8Array([1, 2, 3]),
@@ -75,6 +102,10 @@ describe("core/credentials", () => {
     expect(json).not.toContain("my-secret-token-42");
     expect(sanitized.authorization).toBe(`Bearer ${REDACTED}`);
     expect(sanitized.api_key).toBe(REDACTED);
+    expect(sanitized["x-amz-signature"]).toBe(REDACTED);
+    expect(sanitized["x-goog-signature"]).toBe(REDACTED);
+    expect(sanitized.signature).toBe(REDACTED);
+    expect(sanitized.sig).toBe(REDACTED);
     expect(sanitized.self).toBe("[circular]");
     expect(sanitized.big).toBe("42n");
     expect(sanitized.bytes).toBe("[Uint8Array bytes=3]");

@@ -13,7 +13,8 @@ export interface RootErrorBoundaryProps {
   readonly onReload?: () => void;
   /** Show a reload button in the fallback screen. Default: true. */
   readonly showReload?: boolean;
-  readonly labels?: RootErrorBoundaryLabels;
+  /** Static labels or a callback resolved at crash time (e.g. after a mid-session language switch). */
+  readonly labels?: RootErrorBoundaryLabels | (() => RootErrorBoundaryLabels);
   readonly formatError?: (error: Error) => string;
 }
 
@@ -66,7 +67,16 @@ export class RootErrorBoundary extends Component<
     const { error } = this.state;
     if (!error) return this.props.children;
 
-    const labels = this.props.labels ?? DEFAULT_LABELS;
+    let labels: RootErrorBoundaryLabels = DEFAULT_LABELS;
+    if (typeof this.props.labels === "function") {
+      try {
+        labels = this.props.labels();
+      } catch {
+        labels = DEFAULT_LABELS;
+      }
+    } else if (this.props.labels) {
+      labels = this.props.labels;
+    }
     const showReload = this.props.showReload ?? true;
     const detail = this.props.formatError
       ? this.props.formatError(error)

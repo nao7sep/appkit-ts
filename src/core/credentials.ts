@@ -17,6 +17,13 @@ const NORMALIZED_CREDENTIAL_FIELDS = new Set([
   "passwd",
   "cookie",
   "setcookie",
+  "xamzsignature",
+  "xamzcredential",
+  "xamzsecuritytoken",
+  "xgoogsignature",
+  "xgoogcredential",
+  "signature",
+  "sig",
 ]);
 
 const AUTH_SCHEME_FIELDS = new Set(["authorization", "proxyauthorization"]);
@@ -38,14 +45,14 @@ const ALLOWED_AUTH_SCHEMES = new Set([
 
 const SIGNED_QUERY_RE =
   /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|signature|sig|api_key|apikey|key|token|access_token)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
-const AUTH_HEADER_RE =
-  /((?:proxy-)?authorization\s*[:=]\s*)(?!\[REDACTED\])([^\r\n,;"']+)/gi;
-const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])([A-Za-z0-9._~+/=-]{6,})/gi;
-const COOKIE_HEADER_RE = /((?:set-)?cookie\s*[:=]\s*)(?!\[REDACTED\])([^\r\n]+)/gi;
 const QUOTED_SECRET_KV_RE =
-  /(["']?(?:x-api-key|x-goog-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|token|secret)["']?\s*[:=]\s*)(["'])(?!\[REDACTED\]\2)((?:\\.|(?!\2)[^\\\r\n])*)\2/gi;
+  /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|(?:set-)?cookie|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*)\2/gi;
+const AUTH_HEADER_RE =
+  /((?:proxy-)?authorization\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\r\n]+)/gi;
+const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])([A-Za-z0-9._~+/=-]{6,})/gi;
+const COOKIE_HEADER_RE = /((?:set-)?cookie\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\r\n]+)/gi;
 const UNQUOTED_SECRET_KV_RE =
-  /(\b(?:x-api-key|x-goog-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd)\s*[:=]\s*)(?!\[REDACTED\])([^\s,;'"`}&]+)/gi;
+  /(\b(?:x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|signature|sig|token|secret)\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\s,;'"`}&]+)/gi;
 const KNOWN_TOKEN_PREFIX_RE =
   /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g;
 
@@ -164,16 +171,20 @@ export function maskCredentials(
   result = maskUrlUserinfo(result);
   result = result.replace(SIGNED_QUERY_RE, `$1${REDACTED}`);
   result = result.replace(
+    QUOTED_SECRET_KV_RE,
+    (_match, prefix: string, quote: string, inner: string) => {
+      const isAuthField = /(?:proxy-)?authorization/i.test(prefix);
+      const masked = isAuthField ? maskAuthorizationValue(inner) : REDACTED;
+      return `${prefix}${quote}${masked}${quote}`;
+    },
+  );
+  result = result.replace(
     AUTH_HEADER_RE,
     (_match, prefix: string, value: string) =>
       `${prefix}${maskAuthorizationValue(value)}`,
   );
   result = result.replace(BEARER_OR_BASIC_RE, `$1 ${REDACTED}`);
   result = result.replace(COOKIE_HEADER_RE, `$1${REDACTED}`);
-  result = result.replace(
-    QUOTED_SECRET_KV_RE,
-    (_match, prefix: string, quote: string) => `${prefix}${quote}${REDACTED}${quote}`,
-  );
   result = result.replace(UNQUOTED_SECRET_KV_RE, `$1${REDACTED}`);
   result = result.replace(KNOWN_TOKEN_PREFIX_RE, REDACTED);
 

@@ -1,11 +1,30 @@
 import { Button, Group, Stack, Text, Title } from "@mantine/core";
-import { ExternalLink } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorDetail } from "../core/credentials.js";
 import { AppModal } from "./AppModal.js";
 import { OperationResult } from "./OperationResult.js";
 
 type LinkKey = "repo" | "developer";
+
+function DefaultExternalLinkIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </svg>
+  );
+}
 
 export interface AboutModalLabels {
   readonly title: string;
@@ -30,6 +49,8 @@ export interface AboutModalProps {
   readonly copyright?: string;
   /** Optional license label (e.g. `"MIT"`). */
   readonly license?: string;
+  /** Optional custom icon for external link buttons (defaults to an inline 14px SVG). */
+  readonly externalIcon?: ReactNode;
   readonly onOpenExternal: (url: string) => Promise<void> | void;
   readonly labels: AboutModalLabels;
   readonly fallbackFocus?: () => HTMLElement | null;
@@ -45,6 +66,7 @@ export function AboutModal({
   developerUrl,
   copyright,
   license,
+  externalIcon,
   onOpenExternal,
   labels,
   fallbackFocus,
@@ -91,6 +113,7 @@ export function AboutModal({
   const legalParts = [copyright, license].filter(
     (part): part is string => typeof part === "string" && part.length > 0,
   );
+  const icon = externalIcon ?? <DefaultExternalLinkIcon />;
 
   return (
     <AppModal
@@ -124,7 +147,7 @@ export function AboutModal({
           <Button
             variant="default"
             size="sm"
-            rightSection={<ExternalLink size={14} aria-hidden="true" />}
+            rightSection={icon}
             onClick={() => void handleOpenLink("repo", repoUrl)}
           >
             {labels.githubLabel}
@@ -133,7 +156,7 @@ export function AboutModal({
             <Button
               variant="default"
               size="sm"
-              rightSection={<ExternalLink size={14} aria-hidden="true" />}
+              rightSection={icon}
               onClick={() => void handleOpenLink("developer", developerUrl)}
             >
               {labels.developerLabel}

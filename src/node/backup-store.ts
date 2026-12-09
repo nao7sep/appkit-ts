@@ -409,7 +409,7 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
         "bytes" in input
           ? typeof input.bytes === "string"
             ? Buffer.from(input.bytes, "utf8")
-            : Buffer.from(Uint8Array.from(input.bytes))
+            : Buffer.from(input.bytes)
           : null;
       return enqueue("file", () => handleFileBackup(input, snapshotBytes));
     },

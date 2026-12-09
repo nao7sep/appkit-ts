@@ -74,8 +74,8 @@ describe("react/AppModal", () => {
 
     render(
       <MantineProvider theme={theme}>
-        <AppModal opened onClose={closeParent} title="Parent">
-          <AppModal opened onClose={closeChild} title="Child">
+        <AppModal opened onClose={closeParent} title="Parent" footer={<button type="button">Parent Footer</button>}>
+          <AppModal opened onClose={closeChild} title="Child" footer={<button type="button">Child Footer</button>}>
             <div data-mantine-stop-propagation>
               <button type="button">Stop target</button>
             </div>
@@ -83,6 +83,9 @@ describe("react/AppModal", () => {
         </AppModal>
       </MantineProvider>,
     );
+
+    // Modal footer uses semantic <footer> landmark
+    expect(document.querySelectorAll("footer").length).toBeGreaterThanOrEqual(2);
 
     // Target inside [data-mantine-stop-propagation] does not close modal
     const stopBtn = screen.getByRole("button", { name: "Stop target" });
@@ -96,10 +99,10 @@ describe("react/AppModal", () => {
     window.dispatchEvent(prevented);
     expect(closeChild).not.toHaveBeenCalled();
 
-    // Open dropdown removed by another capture listener on the same Escape press
-    // still blocks modal close (no capture/bubble race).
+    // Visible Mantine Popover dropdown removed by another capture listener on the
+    // same Escape press still blocks modal close (no capture/bubble race).
     const dropdown = document.createElement("div");
-    dropdown.setAttribute("data-mantine-dropdown", "true");
+    dropdown.className = "mantine-Popover-dropdown";
     document.body.appendChild(dropdown);
     const removeOnCapture = (): void => {
       dropdown.remove();
@@ -109,8 +112,15 @@ describe("react/AppModal", () => {
     window.removeEventListener("keydown", removeOnCapture, true);
     expect(closeChild).not.toHaveBeenCalled();
 
+    // Hidden keepMounted dropdown (display: none) does NOT block modal Escape
+    const hiddenDropdown = document.createElement("div");
+    hiddenDropdown.className = "mantine-Popover-dropdown";
+    hiddenDropdown.style.display = "none";
+    document.body.appendChild(hiddenDropdown);
+
     // Normal Escape closes child first (not parent!), even when opened in same commit.
     fireEvent.keyDown(window, { key: "Escape" });
+    hiddenDropdown.remove();
     expect(closeChild).toHaveBeenCalledTimes(1);
     expect(closeParent).not.toHaveBeenCalled();
   });
@@ -283,6 +293,8 @@ describe("react/AboutModal", () => {
 
     expect(screen.getByRole("button", { name: "GitHub" })).toBeTruthy();
     expect(screen.queryByText(/Yoshinao/)).toBeNull();
+    // Default inline SVG icon rendered without lucide-react
+    expect(screen.getByRole("button", { name: "GitHub" }).querySelector("svg")).toBeTruthy();
   });
 });
 

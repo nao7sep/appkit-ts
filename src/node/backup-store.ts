@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import {
   access,
   appendFile,
@@ -15,6 +14,8 @@ import { dirname, join } from "node:path";
 import { sanitizeSecrets } from "../core/credentials.js";
 import { utcStamp } from "../core/time.js";
 import { claimUniqueSessionFile } from "./logger.js";
+
+const STREAM_CHUNK_BYTES = 64 * 1024;
 
 const IGNORED_FSYNC_CODES = new Set([
   "EINVAL",
@@ -65,6 +66,17 @@ async function flushHandle(handle: FileHandle): Promise<void> {
   }
 }
 
+async function writeAll(handle: FileHandle, buffer: Uint8Array): Promise<void> {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
+    if (bytesWritten <= 0) {
+      throw new Error("Short write while staging backup blob.");
+    }
+    offset += bytesWritten;
+  }
+}
+
 async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const destination = shardedBlobPath(blobsDir, sha256);
@@ -82,6 +94,7 @@ async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> 
     await handle.close();
     handle = null;
     await rename(tempPath, destination);
+    created = false;
   } finally {
     if (handle !== null) {
       await handle.close().catch(() => {});
@@ -93,49 +106,56 @@ async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> 
   return sha256;
 }
 
-async function storeBlobFromFile(
+async function storeBlobFromHandle(
   blobsDir: string,
-  sourcePath: string,
+  sourceHandle: FileHandle,
+  labelPath: string,
   expectedSha256?: string,
-): Promise<{ readonly sha256: string; readonly bytes: number }> {
+): Promise<{ readonly sha256: string; readonly bytes: number; readonly blobExisted: boolean }> {
   await mkdir(blobsDir, { recursive: true, mode: 0o700 });
   const stagingPath = join(blobsDir, `staging-${randomUUID()}.tmp`);
-  let handle: FileHandle | null = null;
+  let stagingHandle: FileHandle | null = null;
   let created = false;
 
   try {
-    handle = await open(stagingPath, "wx", 0o600);
+    stagingHandle = await open(stagingPath, "wx", 0o600);
     created = true;
     const hash = createHash("sha256");
+    const chunk = Buffer.allocUnsafe(STREAM_CHUNK_BYTES);
     let totalBytes = 0;
+    let position = 0;
 
-    for await (const chunk of createReadStream(sourcePath)) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      hash.update(buf);
-      totalBytes += buf.length;
-      await handle.write(buf);
+    for (;;) {
+      const { bytesRead } = await sourceHandle.read(chunk, 0, chunk.length, position);
+      if (bytesRead === 0) break;
+      const slice = bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+      hash.update(slice);
+      totalBytes += bytesRead;
+      await writeAll(stagingHandle, slice);
+      position += bytesRead;
     }
 
     const sha256 = hash.digest("hex");
     if (expectedSha256 !== undefined && sha256 !== expectedSha256) {
-      throw new ChangedFileError(sourcePath, expectedSha256, sha256);
+      throw new ChangedFileError(labelPath, expectedSha256, sha256);
     }
 
-    await flushHandle(handle);
-    await handle.close();
-    handle = null;
+    await flushHandle(stagingHandle);
+    await stagingHandle.close();
+    stagingHandle = null;
 
     const destination = shardedBlobPath(blobsDir, sha256);
-    if (!(await blobExists(blobsDir, sha256))) {
+    const blobExisted = await blobExists(blobsDir, sha256);
+    if (!blobExisted) {
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
       await rename(stagingPath, destination);
       created = false;
     }
 
-    return { sha256, bytes: totalBytes };
+    return { sha256, bytes: totalBytes, blobExisted };
   } finally {
-    if (handle !== null) {
-      await handle.close().catch(() => {});
+    if (stagingHandle !== null) {
+      await stagingHandle.close().catch(() => {});
     }
     if (created) {
       await rm(stagingPath, { force: true }).catch(() => {});
@@ -143,28 +163,87 @@ async function storeBlobFromFile(
   }
 }
 
+async function storeBlobFromFile(
+  blobsDir: string,
+  sourcePath: string,
+  expectedSha256?: string,
+): Promise<{ readonly sha256: string; readonly bytes: number; readonly blobExisted: boolean }> {
+  const sourceHandle = await open(sourcePath, "r");
+  try {
+    return await storeBlobFromHandle(blobsDir, sourceHandle, sourcePath, expectedSha256);
+  } finally {
+    await sourceHandle.close().catch(() => {});
+  }
+}
+
+function freezeInputTime(time: string | Date | undefined): string | undefined {
+  if (typeof time === "string") return time;
+  if (time instanceof Date) return time.toISOString();
+  return undefined;
+}
+
 export interface BackupFileBytesInput {
   readonly logicalPath: string;
   readonly bytes: string | Uint8Array;
   readonly reason?: string;
+  readonly time?: string | Date;
 }
 
 export interface BackupFilePathInput {
   readonly logicalPath: string;
   readonly filePath: string;
+  /**
+   * Optional pre-opened `FileHandle` pinned before a replacement/deletion race.
+   * `recordFile` takes ownership and closes it in `finally`.
+   */
+  readonly fileHandle?: FileHandle;
+  /** Alias for `fileHandle` when callers prefer emphasizing ownership transfer. */
+  readonly openHandle?: FileHandle;
   readonly expectedSha256?: string;
   readonly reason?: string;
+  readonly time?: string | Date;
 }
 
-export type BackupFileInput = BackupFileBytesInput | BackupFilePathInput;
+export interface BackupFileHandleInput {
+  readonly logicalPath: string;
+  /**
+   * Pre-opened `FileHandle` pinned before a replacement/deletion race.
+   * `recordFile` takes ownership and closes it in `finally`.
+   */
+  readonly fileHandle?: FileHandle;
+  /** Alias for `fileHandle` when callers prefer emphasizing ownership transfer. */
+  readonly openHandle?: FileHandle;
+  readonly filePath?: string;
+  readonly expectedSha256?: string;
+  readonly reason?: string;
+  readonly time?: string | Date;
+}
+
+export type BackupFileInput =
+  | BackupFileBytesInput
+  | BackupFilePathInput
+  | BackupFileHandleInput;
 
 export interface BackupAiExchangeInput {
   readonly provider: string;
   readonly model: string;
   readonly operation?: string;
-  readonly request: unknown;
-  readonly response: unknown;
+  /** Optional exchange timestamp preserved in the manifest `time` field. */
+  readonly time?: string | Date;
+  /** Optional endpoint URL recorded alongside request/response when `payload` is omitted. */
+  readonly endpoint?: string;
+  readonly request?: unknown;
+  readonly response?: unknown;
   readonly usage?: unknown;
+  /** Optional error recorded alongside request/endpoint on failed calls when `payload` is omitted. */
+  readonly error?: unknown;
+  /** Optional extra manifest `data` fields (e.g. `cardId`, `callId`, `attempt`, `durationMs`). */
+  readonly data?: Record<string, unknown>;
+  /**
+   * Optional full exchange payload. When provided, sanitized and stored directly
+   * as the blob JSON instead of wrapping `{ request, response }`.
+   */
+  readonly payload?: unknown;
   readonly secrets?: readonly string[];
 }
 
@@ -193,7 +272,33 @@ export interface BackupStore {
 interface QueuedJob {
   readonly kind: "file" | "ai_exchange";
   readonly run: () => Promise<void>;
+  readonly onDrop?: () => void;
   readonly resolve: () => void;
+}
+
+function extractPinnedHandles(input: BackupFileInput): {
+  readonly primary: FileHandle | null;
+  readonly closeAll: () => Promise<void>;
+} {
+  const handles: FileHandle[] = [];
+  if ("fileHandle" in input && input.fileHandle !== undefined) {
+    handles.push(input.fileHandle);
+  }
+  if (
+    "openHandle" in input &&
+    input.openHandle !== undefined &&
+    !handles.includes(input.openHandle)
+  ) {
+    handles.push(input.openHandle);
+  }
+  return {
+    primary: handles[0] ?? null,
+    closeAll: async () => {
+      for (const h of handles) {
+        await h.close().catch(() => {});
+      }
+    },
+  };
 }
 
 /**
@@ -288,15 +393,25 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
     for (const wake of waiters) wake();
   }
 
+  function dropAllQueued(): void {
+    while (queue.length > 0) {
+      const job = queue.shift()!;
+      try {
+        job.onDrop?.();
+      } catch {
+        // Best-effort cleanup on drop.
+      }
+      job.resolve();
+    }
+  }
+
   async function pumpQueue(): Promise<void> {
     if (running) return;
     running = true;
     try {
       while (queue.length > 0) {
         if (dropQueued) {
-          while (queue.length > 0) {
-            queue.shift()!.resolve();
-          }
+          dropAllQueued();
           break;
         }
         const job = queue.shift()!;
@@ -318,10 +433,17 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
     }
   }
 
-  function enqueue(kind: "file" | "ai_exchange", run: () => Promise<void>): Promise<void> {
-    if (closed) return Promise.resolve();
+  function enqueue(
+    kind: "file" | "ai_exchange",
+    run: () => Promise<void>,
+    onDrop?: () => void,
+  ): Promise<void> {
+    if (closed) {
+      onDrop?.();
+      return Promise.resolve();
+    }
     return new Promise<void>((resolve) => {
-      queue.push({ kind, run, resolve });
+      queue.push({ kind, run, onDrop, resolve });
       void pumpQueue();
     });
   }
@@ -329,68 +451,122 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
   async function handleFileBackup(
     input: BackupFileInput,
     snapshotBytes: Buffer | null,
+    capturedTime: string | undefined,
+    pinned: ReturnType<typeof extractPinnedHandles>,
   ): Promise<void> {
-    await seedPriorManifests();
+    try {
+      await seedPriorManifests();
 
-    let sha256: string;
-    let byteSize: number;
+      let sha256: string;
+      let byteSize: number;
 
-    if (snapshotBytes !== null) {
-      sha256 = createHash("sha256").update(snapshotBytes).digest("hex");
-      byteSize = snapshotBytes.length;
+      if (snapshotBytes !== null) {
+        sha256 = createHash("sha256").update(snapshotBytes).digest("hex");
+        byteSize = snapshotBytes.length;
 
-      if (
-        latestShaByPath.get(input.logicalPath) === sha256 &&
-        (await blobExists(blobsDir, sha256))
-      ) {
-        return;
+        if (
+          latestShaByPath.get(input.logicalPath) === sha256 &&
+          (await blobExists(blobsDir, sha256))
+        ) {
+          return;
+        }
+
+        await storeBlobBytes(blobsDir, snapshotBytes);
+      } else {
+        const expectedSha256 =
+          "expectedSha256" in input ? input.expectedSha256 : undefined;
+        // Fast-path dedup before streaming into staging when caller supplies expectedSha256.
+        if (
+          expectedSha256 !== undefined &&
+          latestShaByPath.get(input.logicalPath) === expectedSha256 &&
+          (await blobExists(blobsDir, expectedSha256))
+        ) {
+          return;
+        }
+
+        let blobExisted: boolean;
+        if (pinned.primary !== null) {
+          const labelPath =
+            "filePath" in input && input.filePath !== undefined
+              ? input.filePath
+              : input.logicalPath;
+          const stored = await storeBlobFromHandle(
+            blobsDir,
+            pinned.primary,
+            labelPath,
+            expectedSha256,
+          );
+          sha256 = stored.sha256;
+          byteSize = stored.bytes;
+          blobExisted = stored.blobExisted;
+        } else if ("filePath" in input && input.filePath !== undefined) {
+          const stored = await storeBlobFromFile(
+            blobsDir,
+            input.filePath,
+            expectedSha256,
+          );
+          sha256 = stored.sha256;
+          byteSize = stored.bytes;
+          blobExisted = stored.blobExisted;
+        } else {
+          return;
+        }
+
+        if (latestShaByPath.get(input.logicalPath) === sha256 && blobExisted) {
+          return;
+        }
       }
 
-      await storeBlobBytes(blobsDir, snapshotBytes);
-    } else if ("filePath" in input) {
-      const stored = await storeBlobFromFile(
-        blobsDir,
-        input.filePath,
-        input.expectedSha256,
-      );
-      sha256 = stored.sha256;
-      byteSize = stored.bytes;
-
-      if (
-        latestShaByPath.get(input.logicalPath) === sha256 &&
-        (await blobExists(blobsDir, sha256))
-      ) {
-        return;
-      }
-    } else {
-      return;
+      await appendManifestEntry({
+        time: capturedTime ?? now().toISOString(),
+        kind: "file",
+        path: input.logicalPath,
+        sha256,
+        bytes: byteSize,
+        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      });
+      latestShaByPath.set(input.logicalPath, sha256);
+    } finally {
+      await pinned.closeAll();
     }
-
-    await appendManifestEntry({
-      ts: now().toISOString(),
-      kind: "file",
-      path: input.logicalPath,
-      sha256,
-      bytes: byteSize,
-      ...(input.reason !== undefined ? { reason: input.reason } : {}),
-    });
-    latestShaByPath.set(input.logicalPath, sha256);
   }
 
   async function handleAiExchangeBackup(
-    meta: Pick<BackupAiExchangeInput, "provider" | "model" | "operation">,
+    meta: {
+      readonly provider: string;
+      readonly model: string;
+      readonly operation?: string;
+      readonly time?: string;
+      readonly data?: Record<string, unknown>;
+    },
     bytes: Buffer,
   ): Promise<void> {
     const sha256 = await storeBlobBytes(blobsDir, bytes);
 
-    await appendManifestEntry({
-      ts: now().toISOString(),
-      kind: "ai_exchange",
+    const manifestData: Record<string, unknown> = {
       provider: meta.provider,
       model: meta.model,
       ...(meta.operation !== undefined ? { operation: meta.operation } : {}),
+    };
+    if (meta.data !== undefined) {
+      for (const [k, v] of Object.entries(meta.data)) {
+        if (
+          k === "provider" ||
+          k === "model" ||
+          (k === "operation" && meta.operation !== undefined)
+        ) {
+          continue;
+        }
+        manifestData[k] = v;
+      }
+    }
+
+    await appendManifestEntry({
+      time: meta.time ?? now().toISOString(),
+      kind: "ai_exchange",
       sha256,
       bytes: bytes.length,
+      data: manifestData,
     });
   }
 
@@ -402,35 +578,58 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
       return manifestFilePath;
     },
     recordFile(input) {
-      if (closed) return Promise.resolve();
-      // Copy caller-owned buffers synchronously before enqueuing so subsequent
-      // mutations by the caller cannot corrupt the recorded backup.
+      const pinned = extractPinnedHandles(input);
+      if (closed) {
+        void pinned.closeAll();
+        return Promise.resolve();
+      }
+      // Copy caller-owned buffers and timestamps synchronously before enqueuing
+      // so subsequent mutations by the caller cannot corrupt the recorded backup.
       const snapshotBytes =
         "bytes" in input
           ? typeof input.bytes === "string"
             ? Buffer.from(input.bytes, "utf8")
             : Buffer.from(input.bytes)
           : null;
-      return enqueue("file", () => handleFileBackup(input, snapshotBytes));
+      const capturedTime = freezeInputTime(input.time);
+      return enqueue(
+        "file",
+        () => handleFileBackup(input, snapshotBytes, capturedTime, pinned),
+        () => {
+          void pinned.closeAll();
+        },
+      );
     },
     recordAiExchange(input) {
       if (closed) return Promise.resolve();
       // Synchronously sanitize and serialize before enqueuing so caller
-      // mutations to request/response objects after calling recordAiExchange
+      // mutations to request/response/data objects after calling recordAiExchange
       // never affect the persisted exchange.
       let snapshotBytes: Buffer | null = null;
+      let sanitizedExtraData: Record<string, unknown> | undefined;
       let snapshotError: unknown = null;
       let hasSnapshotError = false;
+      const extraSecrets = input.secrets ?? [];
       try {
-        const sanitized = sanitizeSecrets(
-          {
-            request: input.request,
-            response: input.response,
-            ...(input.usage !== undefined ? { usage: input.usage } : {}),
-          },
-          input.secrets ?? [],
-        );
+        const payloadSource =
+          input.payload !== undefined
+            ? input.payload
+            : {
+                ...(input.endpoint !== undefined ? { endpoint: input.endpoint } : {}),
+                request: input.request,
+                response: input.response,
+                ...(input.usage !== undefined ? { usage: input.usage } : {}),
+                ...(input.error !== undefined ? { error: input.error } : {}),
+              };
+        const sanitized = sanitizeSecrets(payloadSource, extraSecrets);
         snapshotBytes = Buffer.from(`${JSON.stringify(sanitized, null, 2)}\n`, "utf8");
+
+        if (input.data !== undefined) {
+          const cleanData = sanitizeSecrets(input.data, extraSecrets);
+          if (cleanData && typeof cleanData === "object" && !Array.isArray(cleanData)) {
+            sanitizedExtraData = cleanData as Record<string, unknown>;
+          }
+        }
       } catch (error: unknown) {
         snapshotError = error;
         hasSnapshotError = true;
@@ -439,6 +638,8 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
         provider: input.provider,
         model: input.model,
         ...(input.operation !== undefined ? { operation: input.operation } : {}),
+        ...(input.time !== undefined ? { time: freezeInputTime(input.time) } : {}),
+        ...(sanitizedExtraData !== undefined ? { data: sanitizedExtraData } : {}),
       };
       return enqueue("ai_exchange", async () => {
         if (hasSnapshotError) throw snapshotError;
@@ -450,9 +651,7 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
       closed = true;
       if (!drain) {
         dropQueued = true;
-        while (queue.length > 0) {
-          queue.shift()!.resolve();
-        }
+        dropAllQueued();
         return;
       }
       if (!running && queue.length === 0) return;

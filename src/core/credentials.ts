@@ -22,6 +22,8 @@ const NORMALIZED_CREDENTIAL_FIELDS = new Set([
   "xamzsecuritytoken",
   "xgoogsignature",
   "xgoogcredential",
+  "googleaccessid",
+  "awsaccesskeyid",
   "signature",
   "sig",
 ]);
@@ -44,15 +46,15 @@ const ALLOWED_AUTH_SCHEMES = new Set([
 ]);
 
 const SIGNED_QUERY_RE =
-  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|signature|sig|api_key|apikey|key|token|access_token)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
+  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|signature|sig|api_key|apikey|key|token|access_token)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
 const QUOTED_SECRET_KV_RE =
-  /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|(?:set-)?cookie|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*)\2/gi;
+  /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|(?:set-)?cookie|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*)\2/gi;
 const AUTH_HEADER_RE =
   /((?:proxy-)?authorization\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\r\n]+)/gi;
 const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])([A-Za-z0-9._~+/=-]{6,})/gi;
 const COOKIE_HEADER_RE = /((?:set-)?cookie\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\r\n]+)/gi;
 const UNQUOTED_SECRET_KV_RE =
-  /(\b(?:x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|signature|sig|token|secret)\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\s,;'"`}&]+)/gi;
+  /(\b(?:x-api-key|x-goog-api-key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|signature|sig|token|secret)\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\s,;'"`}&]+)/gi;
 const KNOWN_TOKEN_PREFIX_RE =
   /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g;
 
@@ -191,41 +193,68 @@ export function maskCredentials(
   return result;
 }
 
+function safeReadProperty(obj: object, key: string): unknown {
+  try {
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return "[unreadable]";
+  }
+}
+
+function safeOwnKeys(obj: object): string[] {
+  try {
+    return Object.keys(obj);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Convert an unknown thrown value into a plain JSON-friendly object capturing
  * `name`, `message`, `stack`, enumerable own fields, `cause`, and
- * `AggregateError.errors` without cycling.
+ * `AggregateError.errors` without cycling or throwing on hostile getters.
  */
 export function serializeError(
   error: unknown,
   seen: WeakSet<object> = new WeakSet(),
 ): Record<string, unknown> {
   if (error instanceof Error) {
+    const name = safeReadProperty(error, "name");
+    const message = safeReadProperty(error, "message");
     if (seen.has(error)) {
-      return { name: error.name, message: error.message, circular: true };
+      return { name, message, circular: true };
     }
     seen.add(error);
 
     const out: Record<string, unknown> = Object.create(null);
-    out.name = error.name;
-    out.message = error.message;
-    if (error.stack !== undefined) out.stack = error.stack;
+    out.name = name;
+    out.message = message;
+    const stack = safeReadProperty(error, "stack");
+    if (stack !== undefined) out.stack = stack;
 
-    for (const [key, value] of Object.entries(error)) {
+    for (const key of safeOwnKeys(error)) {
       if (key === "name" || key === "message" || key === "stack" || key === "cause" || key === "errors") {
         continue;
       }
-      out[key] = value;
+      out[key] = safeReadProperty(error, key);
     }
 
-    if ("cause" in error && error.cause !== undefined) {
-      out.cause = error.cause instanceof Error ? serializeError(error.cause, seen) : error.cause;
+    if ("cause" in error) {
+      const cause = safeReadProperty(error, "cause");
+      if (cause !== undefined) {
+        out.cause = cause instanceof Error ? serializeError(cause, seen) : cause;
+      }
     }
 
-    if ("errors" in error && Array.isArray((error as { errors?: unknown }).errors)) {
-      out.errors = ((error as { errors: unknown[] }).errors).map((item) =>
-        item instanceof Error ? serializeError(item, seen) : item,
-      );
+    if ("errors" in error) {
+      const errors = safeReadProperty(error, "errors");
+      if (Array.isArray(errors)) {
+        out.errors = errors.map((item) =>
+          item instanceof Error ? serializeError(item, seen) : item,
+        );
+      } else if (errors === "[unreadable]") {
+        out.errors = errors;
+      }
     }
 
     return out;
@@ -235,8 +264,8 @@ export function serializeError(
     if (seen.has(error)) return { circular: true };
     seen.add(error);
     const out: Record<string, unknown> = Object.create(null);
-    for (const [key, value] of Object.entries(error)) {
-      out[key] = value;
+    for (const key of safeOwnKeys(error)) {
+      out[key] = safeReadProperty(error, key);
     }
     return out;
   }

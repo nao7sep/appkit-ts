@@ -169,68 +169,79 @@ export async function readApiKeysFile(
     return { status: "unreadable", reason, permissionWarning: null };
   }
 
-  let permissionWarning: string | null = null;
+  let fileMode: number | null = null;
   let rawText: string;
   try {
-    if (process.platform !== "win32") {
-      try {
+    try {
+      if (process.platform !== "win32") {
         const info = await handle.stat();
-        if ((info.mode & 0o077) !== 0) {
-          await handle.chmod(0o600);
-          const verified = await handle.stat();
-          if ((verified.mode & 0o077) !== 0) {
-            permissionWarning =
-              "The file system did not restrict the API keys file to owner-only (0o600).";
-          }
+        fileMode = info.mode;
+      }
+      rawText = await handle.readFile({ encoding: "utf8" });
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { status: "unreadable", reason, permissionWarning: null };
+    }
+
+    const looseMode = fileMode !== null && (fileMode & 0o077) !== 0;
+    const looseWarning = looseMode
+      ? "The API keys file is readable by other users (expected owner-only 0o600)."
+      : null;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      // Deliberately omit SyntaxError text so raw secret fragments cannot leak.
+      // Leave malformed files untouched on disk (do not chmod before validation).
+      return {
+        status: "invalid",
+        reason: "The API keys file is not valid JSON.",
+        permissionWarning: looseWarning,
+      };
+    }
+
+    const check = checkFileHeader(parsed, {
+      owner: spec.owner,
+      kind,
+      supportedVersion,
+    });
+
+    if (check.status === "newer") {
+      return { status: "newer", version: check.version, permissionWarning: looseWarning };
+    }
+    if (check.status === "invalid" || !isRecord(parsed)) {
+      return {
+        status: "invalid",
+        reason: `Expected format "${formatHeader(spec.owner, kind, supportedVersion)}".`,
+        permissionWarning: looseWarning,
+      };
+    }
+
+    let permissionWarning: string | null = null;
+    if (looseMode) {
+      try {
+        await handle.chmod(0o600);
+        const verified = await handle.stat();
+        if ((verified.mode & 0o077) !== 0) {
+          permissionWarning =
+            "The file system did not restrict the API keys file to owner-only (0o600).";
         }
       } catch (error: unknown) {
         const reason = error instanceof Error ? error.message : String(error);
         permissionWarning = `Could not restrict API keys file permissions: ${reason}`;
       }
     }
-    rawText = await handle.readFile({ encoding: "utf8" });
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return { status: "unreadable", reason, permissionWarning: null };
+
+    return {
+      status: "ok",
+      version: check.version,
+      document: parsed,
+      permissionWarning,
+    };
   } finally {
     await handle.close().catch(() => {});
   }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    // Deliberately omit SyntaxError text so raw secret fragments cannot leak.
-    return {
-      status: "invalid",
-      reason: "The API keys file is not valid JSON.",
-      permissionWarning,
-    };
-  }
-
-  const check = checkFileHeader(parsed, {
-    owner: spec.owner,
-    kind,
-    supportedVersion,
-  });
-
-  if (check.status === "newer") {
-    return { status: "newer", version: check.version, permissionWarning };
-  }
-  if (check.status === "invalid" || !isRecord(parsed)) {
-    return {
-      status: "invalid",
-      reason: `Expected format "${formatHeader(spec.owner, kind, supportedVersion)}".`,
-      permissionWarning,
-    };
-  }
-
-  return {
-    status: "ok",
-    version: check.version,
-    document: parsed,
-    permissionWarning,
-  };
 }
 
 export interface ApiKeyStoreOptions {
@@ -282,10 +293,12 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     return next;
   }
 
-  function assertValidKeyId(keyId: string): void {
-    if (!isValidApiKeyId(keyId)) {
+  function normalizeKeyId(keyId: string): string {
+    const normalized = keyId.toLowerCase();
+    if (!isValidApiKeyId(normalized)) {
       throw new RangeError(`Invalid API key identifier "${keyId}".`);
     }
+    return normalized;
   }
 
   function readEnvValue(keyId: string): string | null {
@@ -315,12 +328,31 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     if (state.status !== "ok") return null;
     const keys = state.document.keys;
     if (!isRecord(keys)) return null;
-    const raw = keys[keyId];
+    let raw: unknown;
+    if (Object.hasOwn(keys, keyId)) {
+      raw = keys[keyId];
+    } else {
+      const lower = keyId.toLowerCase();
+      for (const [k, v] of Object.entries(keys)) {
+        if (k.toLowerCase() === lower) {
+          raw = v;
+          break;
+        }
+      }
+    }
     if (typeof raw !== "string") return null;
     const decoded = deobfuscateSecret(raw);
     if (decoded === null) return null;
     const trimmed = decoded.trim();
     return trimmed.length > 0 ? trimmed : null;
+  }
+
+  function removeCaseVariants(keys: Record<string, string>, normalizedId: string): void {
+    for (const existingKey of Object.keys(keys)) {
+      if (existingKey.toLowerCase() === normalizedId) {
+        delete keys[existingKey];
+      }
+    }
   }
 
   async function mutateKeys(
@@ -360,10 +392,10 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
   }
 
   const clear = (keyId: string): Promise<void> => {
-    assertValidKeyId(keyId);
+    const normalizedId = normalizeKeyId(keyId);
     return enqueue(() =>
       mutateKeys((keys) => {
-        delete keys[keyId];
+        removeCaseVariants(keys, normalizedId);
       }),
     );
   };
@@ -373,44 +405,45 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       return enqueue(() => inspectFile());
     },
     hasEnv(keyId) {
-      assertValidKeyId(keyId);
-      return readEnvValue(keyId) !== null;
+      const normalizedId = normalizeKeyId(keyId);
+      return readEnvValue(normalizedId) !== null;
     },
     hasStored(keyId) {
-      assertValidKeyId(keyId);
+      const normalizedId = normalizeKeyId(keyId);
       return enqueue(async () => {
         const state = await inspectFile();
-        return extractStoredKey(state, keyId) !== null;
+        return extractStoredKey(state, normalizedId) !== null;
       });
     },
     peek(keyId) {
-      assertValidKeyId(keyId);
+      const normalizedId = normalizeKeyId(keyId);
       return enqueue(async () => {
         const state = await inspectFile();
-        return extractStoredKey(state, keyId);
+        return extractStoredKey(state, normalizedId);
       });
     },
     resolve(keyId) {
-      assertValidKeyId(keyId);
-      const fromEnv = readEnvValue(keyId);
+      const normalizedId = normalizeKeyId(keyId);
+      const fromEnv = readEnvValue(normalizedId);
       if (fromEnv !== null) {
         return Promise.resolve({ value: fromEnv, source: "env" });
       }
       return enqueue(async () => {
         const state = await inspectFile();
-        const stored = extractStoredKey(state, keyId);
+        const stored = extractStoredKey(state, normalizedId);
         return stored !== null ? { value: stored, source: "file" } : null;
       });
     },
     write(keyId, value) {
-      assertValidKeyId(keyId);
+      const normalizedId = normalizeKeyId(keyId);
       const trimmed = value.trim();
       if (trimmed.length === 0) {
-        return clear(keyId);
+        return clear(normalizedId);
       }
       return enqueue(() =>
         mutateKeys((keys) => {
-          keys[keyId] = obfuscateSecret(trimmed);
+          removeCaseVariants(keys, normalizedId);
+          keys[normalizedId] = obfuscateSecret(trimmed);
         }),
       );
     },

@@ -6,11 +6,28 @@ import { join, resolve } from "node:path";
 const ENV_VAR_PATTERN =
   /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g;
 
+export class StorageRootVariableError extends Error {
+  override readonly name = "StorageRootVariableError";
+
+  constructor(
+    readonly rawPath: string,
+    readonly variableName: string,
+    readonly reason: "unset" | "empty",
+  ) {
+    super(
+      reason === "empty"
+        ? `Path "${rawPath}" references empty environment variable "${variableName}".`
+        : `Path "${rawPath}" references unset environment variable "${variableName}".`,
+    );
+  }
+}
+
 /**
  * Expand `${VAR}`, `$VAR`, and `%VAR%` environment references in a single pass
  * so `$` or `%` characters inside expanded values are never re-expanded.
- * Throws if a referenced variable is unset so an undefined override like
- * `$MISSING/sub` can never silently collapse to `/sub`.
+ * Throws `StorageRootVariableError` if a referenced variable is unset or empty
+ * so an undefined or empty override like `$MISSING/sub` or `${EMPTY}photos` can
+ * never silently collapse to `/sub` or `~/photos`.
  */
 export function expandEnvReferences(
   value: string,
@@ -22,9 +39,10 @@ export function expandEnvReferences(
       const name = braced ?? dollar ?? percent!;
       const resolved = env[name];
       if (resolved === undefined) {
-        throw new Error(
-          `Path "${value}" references unset environment variable "${name}".`,
-        );
+        throw new StorageRootVariableError(value, name, "unset");
+      }
+      if (resolved.trim() === "") {
+        throw new StorageRootVariableError(value, name, "empty");
       }
       return resolved;
     },
@@ -97,6 +115,7 @@ export function resolveStorageRoot(options: ResolveStorageRootOptions): string {
     throw new Error(
       `${envVar} is set to "${rawOverride}" but could not be resolved: ${reason} ` +
         `Set it to a usable directory, or unset it to use ~/.${appName}.`,
+      { cause: error },
     );
   }
 }

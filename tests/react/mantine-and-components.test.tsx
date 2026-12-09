@@ -116,6 +116,7 @@ describe("react/RootErrorBoundary", () => {
 
     expect(onError).toHaveBeenCalledTimes(1);
     const alert = screen.getByRole("alert");
+    expect(alert.style.overflowY).toBe("auto");
     expect(alert.textContent).toContain("[REDACTED]");
     expect(alert.textContent).not.toContain("secret_token_12345");
 

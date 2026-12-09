@@ -131,22 +131,11 @@ export function buildApplicationMenuTemplate(
   }
 
   if (includeFileMenu) {
-    const fileSubmenu: MenuItemConstructorOptions[] = [];
-    if (!isMac && onSettings) {
-      fileSubmenu.push({
-        id: "app-settings",
-        label: labels.settings ?? "Settings…",
-        accelerator: "Ctrl+,",
-        enabled: !modalOpen,
-        click: onSettings,
-      });
-      fileSubmenu.push({ type: "separator" });
-    }
-    fileSubmenu.push(
+    const fileSubmenu: MenuItemConstructorOptions[] = [
       isMac
         ? labeledRole("close", labels.closeWindow)
         : labeledRole("quit", labels.exit ?? labels.quit),
-    );
+    ];
     template.push({
       role: "fileMenu",
       ...(labels.file ? { label: labels.file } : {}),
@@ -219,9 +208,9 @@ export function buildApplicationMenuTemplate(
 
   const windowSubmenu: MenuItemConstructorOptions[] = [
     labeledRole("minimize", labels.minimize),
+    labeledRole("zoom", labels.zoom),
     ...(isMac
       ? [
-          labeledRole("zoom", labels.zoom),
           { type: "separator" } as MenuItemConstructorOptions,
           labeledRole("front", labels.front),
         ]
@@ -234,20 +223,11 @@ export function buildApplicationMenuTemplate(
     submenu: windowSubmenu,
   });
 
-  if (includeHelpMenu || (!isMac && onAbout)) {
-    const helpSubmenu: MenuItemConstructorOptions[] = [];
-    if (!isMac && onAbout) {
-      helpSubmenu.push({
-        id: "app-about",
-        label: labels.about ?? (labels.appName ? `About ${labels.appName}` : "About"),
-        enabled: !modalOpen,
-        click: onAbout,
-      });
-    }
+  if (includeHelpMenu) {
     template.push({
       role: "help",
       ...(labels.help ? { label: labels.help } : {}),
-      submenu: helpSubmenu,
+      submenu: [],
     });
   }
 

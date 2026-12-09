@@ -190,6 +190,52 @@ describe("react/AppModal", () => {
 
     fallback.remove();
   });
+
+  it("wires describedById, omits close button when showCloseButton=false, and wraps footer items", () => {
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AppModal
+          opened
+          onClose={() => {}}
+          title="Decision"
+          describedById="decision-desc"
+          showCloseButton={false}
+          closeButtonLabel="Close decision"
+          footer={<button type="button">Confirm</button>}
+        >
+          <p id="decision-desc">Choose how to continue.</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-describedby")).toBe("decision-desc");
+    expect(screen.queryByRole("button", { name: "Close decision" })).toBeNull();
+
+    // Preserves custom describedById across prop re-renders.
+    rerender(
+      <MantineProvider theme={theme}>
+        <AppModal
+          opened
+          onClose={() => {}}
+          title="Decision"
+          describedById="decision-desc"
+          closeDisabled
+          showCloseButton={false}
+          closeButtonLabel="Close decision"
+          footer={<button type="button">Confirm</button>}
+        >
+          <p id="decision-desc">Choose how to continue.</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+    expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBe("decision-desc");
+
+    const footer = document.querySelector("footer") as HTMLElement;
+    expect(footer).toBeTruthy();
+    expect(footer.style.flexWrap).toBe("wrap");
+    expect(footer.style.alignItems).toBe("center");
+  });
 });
 
 describe("react/AboutModal", () => {
@@ -295,6 +341,60 @@ describe("react/AboutModal", () => {
     expect(screen.queryByText(/Yoshinao/)).toBeNull();
     // Default inline SVG icon rendered without lucide-react
     expect(screen.getByRole("button", { name: "GitHub" }).querySelector("svg")).toBeTruthy();
+  });
+
+  it("passes link target (repo/profile) to linkError and supports localized copyrightLine", async () => {
+    const onOpenExternal = vi
+      .fn<(url: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("repo blocked"))
+      .mockRejectedValueOnce(new Error("x blocked"));
+    const linkError = vi.fn(
+      (detail: string, target: "repo" | "profile") =>
+        target === "repo" ? `Repo failed: ${detail}` : `Profile failed: ${detail}`,
+    );
+
+    render(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened
+          onClose={() => {}}
+          appName="LocalizedApp"
+          version="2.0.0"
+          description="Localized description."
+          repoUrl="https://github.com/example/localized"
+          developerUrl="https://x.com/example"
+          copyright="© 2026 English"
+          license="MIT"
+          copyrightLine="© 2026 開発者・MITライセンス"
+          onOpenExternal={onOpenExternal}
+          labels={{
+            title: "About LocalizedApp",
+            githubLabel: "GitHub",
+            developerLabel: "X",
+            closeLabel: "Close",
+            linkError,
+          }}
+        />
+      </MantineProvider>,
+    );
+
+    expect(screen.getByText("© 2026 開発者・MITライセンス")).toBeTruthy();
+    expect(screen.queryByText(/English/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+    fireEvent.click(screen.getByRole("button", { name: "X" }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(linkError).toHaveBeenNthCalledWith(1, "repo blocked", "repo");
+    expect(linkError).toHaveBeenNthCalledWith(2, "x blocked", "profile");
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.map((a) => a.textContent)).toEqual([
+      "Repo failed: repo blocked",
+      "Profile failed: x blocked",
+    ]);
   });
 });
 

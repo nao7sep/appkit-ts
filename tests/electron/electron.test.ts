@@ -227,7 +227,7 @@ describe("electron/message-dialog", () => {
 });
 
 describe("electron/menu", () => {
-  it("builds localized macOS and Windows templates with optional About/Settings and modalOpen", () => {
+  it("builds localized macOS and non-macOS templates keeping About/Settings macOS-only and restoring Window Zoom", () => {
     const onAbout = vi.fn();
     const onSettings = vi.fn();
 
@@ -240,9 +240,10 @@ describe("electron/menu", () => {
       includeDevViewItems: true,
     });
     expect(mac[0]?.role).toBe("appMenu");
-    const appSub = mac[0]?.submenu as Array<{ id?: string; enabled?: boolean }>;
+    const appSub = mac[0]?.submenu as Array<{ id?: string; enabled?: boolean; accelerator?: string }>;
     expect(appSub.find((i) => i.id === "app-about")?.enabled).toBe(false);
     expect(appSub.find((i) => i.id === "app-settings")?.enabled).toBe(false);
+    expect(appSub.find((i) => i.id === "app-settings")?.accelerator).toBe("Command+,");
 
     const win = buildApplicationMenuTemplate({
       platform: "win32",
@@ -251,7 +252,29 @@ describe("electron/menu", () => {
       onSettings,
     });
     expect(win.some((m) => m.role === "appMenu")).toBe(false);
-    expect(win.some((m) => m.role === "help")).toBe(true);
+    // Non-macOS must NOT inject File > Settings (Ctrl+,) or Help > About.
+    const winFile = win.find((m) => m.role === "fileMenu");
+    const winFileSub = winFile?.submenu as Array<{ id?: string; role?: string; accelerator?: string }>;
+    expect(winFileSub.some((i) => i.id === "app-settings" || i.accelerator === "Ctrl+,")).toBe(
+      false,
+    );
+    expect(winFileSub.map((i) => i.role)).toEqual(["quit"]);
+    expect(win.some((m) => m.role === "help")).toBe(false);
+
+    // Non-macOS Window menu restores standard minimize, zoom, close roles.
+    const winWindow = win.find((m) => m.role === "windowMenu");
+    const winWindowSub = winWindow?.submenu as Array<{ role?: string }>;
+    expect(winWindowSub.map((i) => i.role)).toEqual(["minimize", "zoom", "close"]);
+
+    // Explicit includeHelpMenu produces an empty Help menu without injecting About.
+    const linuxWithHelp = buildApplicationMenuTemplate({
+      platform: "linux",
+      labels: { appName: "Demo", about: "About Demo", help: "Help" },
+      onAbout,
+      includeHelpMenu: true,
+    });
+    const linuxHelp = linuxWithHelp.find((m) => m.role === "help");
+    expect(linuxHelp?.submenu).toEqual([]);
   });
 });
 

@@ -30,6 +30,10 @@ afterEach(async () => {
 
 describe("node/api-keys codec & validation", () => {
   it("obfuscates and strictly validates canonical base64 payloads", () => {
+    // Fixed known-plaintext cross-language vector: reverse("sk-test-1234") = "4321-tset-ks" -> base64 "NDMyMS10c2V0LWtz"
+    expect(obfuscateSecret("sk-test-1234")).toBe("obf:NDMyMS10c2V0LWtz");
+    expect(deobfuscateSecret("obf:NDMyMS10c2V0LWtz")).toBe("sk-test-1234");
+
     const encoded = obfuscateSecret("sk-test-日本語-12345");
     expect(encoded.startsWith(OBFUSCATED_PREFIX)).toBe(true);
     expect(deobfuscateSecret(encoded)).toBe("sk-test-日本語-12345");
@@ -126,5 +130,96 @@ describe("node/api-keys store", () => {
     );
     expect((await store.checkFile()).status).toBe("newer");
     await expect(store.write("google", "new")).rejects.toThrow(/newer format version 9/);
+  });
+
+  it("matches stored key IDs case-insensitively and cleans up all case variants on write and clear", async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, "api-keys.json");
+
+    await writeFile(
+      filePath,
+      JSON.stringify({
+        format: "demo/api-keys@1",
+        keys: {
+          Gemini: obfuscateSecret("mixed-case-key"),
+          GEMINI: obfuscateSecret("upper-case-key"),
+          openai: obfuscateSecret("exact-openai"),
+          OpenAI: obfuscateSecret("variant-openai"),
+        },
+      }),
+      "utf8",
+    );
+
+    const store = createApiKeyStore({ filePath, owner: "demo", env: {} });
+
+    // Exact match wins over case variant when both exist.
+    expect(await store.peek("openai")).toBe("exact-openai");
+    expect(await store.resolve("openai")).toEqual({
+      value: "exact-openai",
+      source: "file",
+    });
+
+    // Falls back to case-insensitive match when exact lowercase key is absent.
+    expect(await store.hasStored("gemini")).toBe(true);
+    expect(await store.peek("gemini")).toBe("mixed-case-key");
+    expect(await store.resolve("gemini")).toEqual({
+      value: "mixed-case-key",
+      source: "file",
+    });
+
+    // Writing removes ALL case variants and writes the normalized lowercase ID.
+    await store.write("Gemini", "updated-gemini-key");
+    const afterWrite = JSON.parse(await readFile(filePath, "utf8"));
+    expect(Object.keys(afterWrite.keys).filter((k) => k.toLowerCase() === "gemini")).toEqual([
+      "gemini",
+    ]);
+    expect(await store.peek("gemini")).toBe("updated-gemini-key");
+
+    // Clearing removes ALL case variants.
+    await store.clear("OPENAI");
+    const afterClear = JSON.parse(await readFile(filePath, "utf8"));
+    expect(Object.keys(afterClear.keys).filter((k) => k.toLowerCase() === "openai")).toEqual([]);
+    expect(await store.peek("openai")).toBeNull();
+  });
+
+  it("leaves refused malformed or newer-format files untouched without chmodding to 0o600", async () => {
+    if (process.platform === "win32") return;
+
+    const dir = await makeTempDir();
+    const malformedPath = join(dir, "malformed.json");
+    await writeFile(malformedPath, "{not valid json", "utf8");
+    await chmod(malformedPath, 0o644);
+
+    const malformedResult = await readApiKeysFile(malformedPath, { owner: "demo" });
+    expect(malformedResult.status).toBe("invalid");
+    expect(malformedResult.permissionWarning).not.toBeNull();
+    expect((await stat(malformedPath)).mode & 0o777).toBe(0o644);
+
+    const newerPath = join(dir, "newer.json");
+    await writeFile(
+      newerPath,
+      JSON.stringify({ format: "demo/api-keys@2", keys: {} }),
+      "utf8",
+    );
+    await chmod(newerPath, 0o644);
+
+    const newerResult = await readApiKeysFile(newerPath, { owner: "demo" });
+    expect(newerResult.status).toBe("newer");
+    expect(newerResult.permissionWarning).not.toBeNull();
+    expect((await stat(newerPath)).mode & 0o777).toBe(0o644);
+
+    // Valid file DOES get tightened to 0o600.
+    const validPath = join(dir, "valid.json");
+    await writeFile(
+      validPath,
+      JSON.stringify({ format: "demo/api-keys@1", keys: {} }),
+      "utf8",
+    );
+    await chmod(validPath, 0o644);
+
+    const validResult = await readApiKeysFile(validPath, { owner: "demo" });
+    expect(validResult.status).toBe("ok");
+    expect(validResult.permissionWarning).toBeNull();
+    expect((await stat(validPath)).mode & 0o777).toBe(0o600);
   });
 });

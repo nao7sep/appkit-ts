@@ -358,9 +358,12 @@ export function createTranslator<C extends Catalogue>(
     );
     // Pass values through `replace` so placeholders named `lng`, `ns`, `context`,
     // `keyPrefix`, `ordinal`, or `postProcess` never collide with i18next options.
-    return values
-      ? instance.t(flatKey, { replace: { ...values } })
-      : instance.t(flatKey);
+    if (!values) return instance.t(flatKey);
+    const replace: Record<string, string> = {};
+    for (const [k, v] of Object.entries(values)) {
+      replace[k] = typeof v === "number" ? defaultNumberFormat.format(v) : v;
+    }
+    return instance.t(flatKey, { replace });
   }
 
   function formatValue(value: MessageValue<CatalogueKey<C>>): string {

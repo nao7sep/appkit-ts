@@ -71,10 +71,14 @@ describe("node/logger", () => {
     const lines = (await readFile(firstPath!, "utf8")).trim().split("\n");
     expect(lines).toHaveLength(2);
     const firstRecord = JSON.parse(lines[0]!);
+    expect(firstRecord.time).toBe("2026-12-09T01:02:03.000Z");
+    expect(firstRecord.ts).toBeUndefined();
     expect(firstRecord.message).toBe("Started with [REDACTED]");
     expect(firstRecord.data.authorization).toBe("Bearer [REDACTED]");
 
     const fallbackRecord = JSON.parse(lines[1]!);
+    expect(fallbackRecord.time).toBe("2026-12-09T01:02:03.000Z");
+    expect(fallbackRecord.ts).toBeUndefined();
     expect(fallbackRecord.event).toBe("log.serialization_failed");
     expect(fallbackRecord.reason).not.toContain("my-runtime-secret-token");
   });
@@ -94,7 +98,12 @@ describe("node/logger", () => {
 
     await logger.info("app.first", "fails to disk");
     expect(logger.logFilePath()).toBeNull();
-    expect(stderrLines.some((l) => JSON.parse(l).event === "log.write_failed")).toBe(true);
+    const writeFailedLine = stderrLines
+      .map((l) => JSON.parse(l))
+      .find((entry) => entry.event === "log.write_failed");
+    expect(writeFailedLine).toBeDefined();
+    expect(typeof writeFailedLine.time).toBe("string");
+    expect(writeFailedLine.ts).toBeUndefined();
     expect(stderrLines.some((l) => JSON.parse(l).event === "app.first")).toBe(true);
 
     // Clear the blocker: subsequent log entries succeed on disk!
@@ -165,6 +174,17 @@ describe("node/backup-store", () => {
       .split("\n")
       .map((line) => JSON.parse(line));
     expect(manifest1).toHaveLength(3); // notes/a.md once, ai_exchange once, real.txt once
+    for (const entry of manifest1) {
+      expect(typeof entry.time).toBe("string");
+      expect(entry.ts).toBeUndefined();
+    }
+    expect(manifest1[1].kind).toBe("ai_exchange");
+    expect(manifest1[1].provider).toBeUndefined();
+    expect(manifest1[1].model).toBeUndefined();
+    expect(manifest1[1].data).toEqual({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+    });
 
     const aiBlob = await readFile(
       shardedBlobPath(store1.blobsDir, manifest1[1].sha256),

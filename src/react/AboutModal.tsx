@@ -6,6 +6,8 @@ import { OperationResult } from "./OperationResult.js";
 
 type LinkKey = "repo" | "developer";
 
+export type AboutLinkTarget = "repo" | "profile";
+
 function DefaultExternalLinkIcon() {
   return (
     <svg
@@ -32,7 +34,10 @@ export interface AboutModalLabels {
   readonly githubLabel: string;
   readonly developerLabel?: string;
   readonly closeLabel: string;
-  readonly linkError: (detail: string) => string;
+  /** Optional localized legal line overriding `copyright` + `license`. */
+  readonly copyrightLine?: string;
+  /** Optional formatter for link open errors; receives masked error detail and target (`"repo"` or `"profile"`). */
+  readonly linkError?: (detail: string, target: AboutLinkTarget) => string;
   readonly dismissLabel?: string;
 }
 
@@ -45,6 +50,8 @@ export interface AboutModalProps {
   readonly repoUrl: string;
   /** Optional developer profile/homepage URL. Rendered only when both URL and `labels.developerLabel` are provided. */
   readonly developerUrl?: string;
+  /** Optional localized full copyright/license line. Overrides `copyright` + `license` when provided. */
+  readonly copyrightLine?: string;
   /** Optional copyright notice (e.g. `"© 2026 Author"`). */
   readonly copyright?: string;
   /** Optional license label (e.g. `"MIT"`). */
@@ -64,6 +71,7 @@ export function AboutModal({
   description,
   repoUrl,
   developerUrl,
+  copyrightLine,
   copyright,
   license,
   externalIcon,
@@ -95,7 +103,9 @@ export function AboutModal({
       });
     } catch (error: unknown) {
       if (attemptsRef.current[key] !== attempt) return;
-      const message = labels.linkError(errorDetail(error));
+      const detail = errorDetail(error);
+      const target: AboutLinkTarget = key === "repo" ? "repo" : "profile";
+      const message = labels.linkError ? labels.linkError(detail, target) : detail;
       setFailures((prev) => ({ ...prev, [key]: message }));
     }
   };
@@ -113,6 +123,10 @@ export function AboutModal({
   const legalParts = [copyright, license].filter(
     (part): part is string => typeof part === "string" && part.length > 0,
   );
+  const resolvedLegalLine =
+    copyrightLine ??
+    labels.copyrightLine ??
+    (legalParts.length > 0 ? legalParts.join(" · ") : null);
   const icon = externalIcon ?? <DefaultExternalLinkIcon />;
 
   return (
@@ -184,9 +198,9 @@ export function AboutModal({
           </OperationResult>
         ) : null}
 
-        {legalParts.length > 0 ? (
+        {resolvedLegalLine ? (
           <Text size="xs" c="dimmed">
-            {legalParts.join(" · ")}
+            {resolvedLegalLine}
           </Text>
         ) : null}
       </Stack>

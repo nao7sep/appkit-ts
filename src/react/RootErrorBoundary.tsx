@@ -90,8 +90,8 @@ export class RootErrorBoundary extends Component<
           inset: 0,
           zIndex: 2147483647,
           display: "flex",
-          alignItems: "center",
           justifyContent: "center",
+          overflowY: "auto",
           padding: "2rem",
           backgroundColor: "var(--mantine-color-body, #ffffff)",
           color: "var(--mantine-color-text, #1a1a1a)",
@@ -103,6 +103,7 @@ export class RootErrorBoundary extends Component<
           style={{
             maxWidth: "34rem",
             width: "100%",
+            margin: "auto",
             padding: "1.5rem",
             borderRadius: "8px",
             border: "1px solid var(--mantine-color-default-border, #d0d5dd)",

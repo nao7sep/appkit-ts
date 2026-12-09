@@ -21,10 +21,10 @@ describe("core/credentials", () => {
       `https://${REDACTED}@example.com/path`,
     );
     const maskedUrl = maskCredentials(
-      "https://api.test/v1?api_key=XYZ123456&ok=1&X-Amz-Signature=deadbeef",
+      "https://api.test/v1?api_key=XYZ123456&ok=1&X-Amz-Signature=deadbeef&GoogleAccessId=svc@proj.iam&AWSAccessKeyId=AKIAEXAMPLE123",
     );
     expect(maskedUrl).toBe(
-      `https://api.test/v1?api_key=${REDACTED}&ok=1&X-Amz-Signature=${REDACTED}`,
+      `https://api.test/v1?api_key=${REDACTED}&ok=1&X-Amz-Signature=${REDACTED}&GoogleAccessId=${REDACTED}&AWSAccessKeyId=${REDACTED}`,
     );
     expect(maskCredentials(maskedUrl)).toBe(maskedUrl);
     expect(maskCredentials("Authorization: Bearer tok_1234567890")).toBe(
@@ -130,6 +130,21 @@ describe("core/credentials", () => {
     const a = new Error("loop") as Error & { cause?: unknown };
     a.cause = a;
     expect((serializeError(a).cause as Record<string, unknown>).circular).toBe(true);
+
+    // Error with throwing enumerable getter must never throw out of serializeError.
+    const hostile = new Error("hostile error") as Error & { code?: string };
+    hostile.code = "E_HOSTILE";
+    Object.defineProperty(hostile, "badProp", {
+      enumerable: true,
+      get() {
+        throw new Error("getter exploded");
+      },
+    });
+    const safeSerialized = serializeError(hostile);
+    expect(safeSerialized.name).toBe("Error");
+    expect(safeSerialized.message).toBe("hostile error");
+    expect(safeSerialized.code).toBe("E_HOSTILE");
+    expect(safeSerialized.badProp).toBe("[unreadable]");
   });
 
   it("extracts masked concise errorDetail stripping trailing stack lines", () => {

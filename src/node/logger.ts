@@ -113,12 +113,12 @@ export function createSessionLogger(
     data?: Record<string, unknown>,
   ): string {
     const extraSecrets = activeSecrets();
-    const ts = now().toISOString();
+    const time = now().toISOString();
     const safeMessage = maskCredentials(message, extraSecrets);
 
     try {
       const envelope: Record<string, unknown> = {
-        ts,
+        time,
         level,
         event,
         message: safeMessage,
@@ -136,7 +136,7 @@ export function createSessionLogger(
           ? maskCredentials(serializationError.message, extraSecrets)
           : maskCredentials(String(serializationError), extraSecrets);
       return JSON.stringify({
-        ts,
+        time,
         level: "warn",
         event: "log.serialization_failed",
         message: "Log event data could not be serialized.",
@@ -178,7 +178,7 @@ export function createSessionLogger(
               : maskCredentials(String(writeError), activeSecrets());
           writeStderr(
             JSON.stringify({
-              ts: now().toISOString(),
+              time: now().toISOString(),
               level: "warn",
               event: "log.write_failed",
               message: "Failed to write log entry to disk; falling back to stderr for failed entries.",

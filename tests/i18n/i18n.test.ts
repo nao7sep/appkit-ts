@@ -33,6 +33,7 @@ const SAMPLE_CATALOGUES = {
   },
   de: {
     "app.greeting": "Hallo, {name}!",
+    "app.items": { one: "{count} Element", other: "{count} Elemente" },
     "app.reserved": "DE lng={lng} ns={ns} context={context} keyPrefix={keyPrefix} ordinal={ordinal} postProcess={postProcess}",
   },
   es: {},
@@ -175,5 +176,26 @@ describe("i18n", () => {
     expect(en.percent(0.5)).toBe("50%");
     expect(en.list(["a", "b", "c"])).toBe("a, b, and c");
     expect(en.listParts(["a", "b"]).some((p) => p.type === "literal")).toBe(true);
+  });
+
+  it("locale-formats numeric interpolation values (including count) in t() and format()", () => {
+    const en = createTranslator({
+      catalogues: SAMPLE_CATALOGUES,
+      language: "en",
+      formattingLocale: "en-US",
+    });
+    expect(en.t("app.items", { count: 1234 })).toBe("1,234 items");
+    expect(en.format(message("app.items", { count: 1234 }))).toBe("1,234 items");
+    expect(en.t("app.onlyEnglish", { value: 1234 })).toBe("Fallback 1,234");
+    // Explicit string values (such as year strings or identifiers) stay unformatted.
+    expect(en.t("app.onlyEnglish", { value: "2026" })).toBe("Fallback 2026");
+
+    const de = createTranslator({
+      catalogues: SAMPLE_CATALOGUES,
+      language: "de",
+      formattingLocale: "de-DE",
+    });
+    expect(de.t("app.items", { count: 1234 })).toBe("1.234 Elemente");
+    expect(de.format(message("app.items", { count: 1234 }))).toBe("1.234 Elemente");
   });
 });

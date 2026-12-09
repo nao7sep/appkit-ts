@@ -137,8 +137,12 @@ export interface AppModalProps {
   readonly titleHidden?: boolean;
   /** Disable close button and Escape while a critical action is in progress. Default: false. */
   readonly closeDisabled?: boolean;
+  /** Render the header close button. Default: true. */
+  readonly showCloseButton?: boolean;
   /** Accessible label for the header close button. */
   readonly closeButtonLabel?: string;
+  /** Optional element ID describing the modal body, wired to `aria-describedby` on `Modal.Content`. */
+  readonly describedById?: string;
   /** Injectable fallback focus target when the captured opener is gone or inert. */
   readonly fallbackFocus?: () => HTMLElement | null;
   /** Optional base z-index offset. */
@@ -156,7 +160,9 @@ export function AppModal({
   borderless = false,
   titleHidden = false,
   closeDisabled = false,
+  showCloseButton = true,
   closeButtonLabel = "Close",
+  describedById,
   fallbackFocus,
   zIndex,
 }: AppModalProps) {
@@ -169,8 +175,13 @@ export function AppModal({
   const stackId = stackIdRef.current;
 
   const contentRef = useRef<HTMLElement | null>(null);
+  const describedByIdRef = useRef(describedById);
+  describedByIdRef.current = describedById;
   const setContentNode = useCallback((node: HTMLElement | null) => {
     contentRef.current = node;
+    if (node && describedByIdRef.current) {
+      node.setAttribute("aria-describedby", describedByIdRef.current);
+    }
   }, []);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -204,6 +215,15 @@ export function AppModal({
       unregisterModal(stackId);
     };
   }, [opened, stackId, parentStackId]);
+
+  // Mantine's ModalBaseContent hardcodes `aria-describedby` after `{...others}`,
+  // so apply custom `describedById` directly on the dialog node while skipping
+  // `Modal.Body`'s `useModalBodyId` registration.
+  useLayoutEffect(() => {
+    const node = contentRef.current;
+    if (!node || !describedById) return;
+    node.setAttribute("aria-describedby", describedById);
+  }, [opened, describedById]);
 
   useEffect(() => {
     if (!opened) {
@@ -272,6 +292,15 @@ export function AppModal({
     onCloseRef.current();
   };
 
+  const bodyStyle = {
+    flex: 1,
+    minHeight: 0,
+    overflowY: "auto" as const,
+    padding: "1rem 1.25rem",
+    display: "flex",
+    flexDirection: "column" as const,
+  };
+
   return (
     <Modal.Root
       opened={opened}
@@ -311,10 +340,12 @@ export function AppModal({
           <Modal.Title>
             {titleHidden ? <VisuallyHidden>{title}</VisuallyHidden> : title}
           </Modal.Title>
-          <Modal.CloseButton
-            disabled={closeDisabled}
-            aria-label={closeButtonLabel}
-          />
+          {showCloseButton ? (
+            <Modal.CloseButton
+              disabled={closeDisabled}
+              aria-label={closeButtonLabel}
+            />
+          ) : null}
         </Modal.Header>
 
         <ModalNestingContext.Provider value={stackId}>
@@ -322,18 +353,13 @@ export function AppModal({
             <div style={{ flexShrink: 0 }}>{headerBand}</div>
           ) : null}
 
-          <Modal.Body
-            style={{
-              flex: 1,
-              minHeight: 0,
-              overflowY: "auto",
-              padding: "1rem 1.25rem",
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            {children}
-          </Modal.Body>
+          {describedById ? (
+            <div className="mantine-Modal-body" style={bodyStyle}>
+              {children}
+            </div>
+          ) : (
+            <Modal.Body style={bodyStyle}>{children}</Modal.Body>
+          )}
 
           {footer ? (
             <footer
@@ -344,6 +370,8 @@ export function AppModal({
                   ? "none"
                   : "1px solid var(--mantine-color-default-border)",
                 display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
                 justifyContent: "flex-end",
                 gap: "0.5rem",
               }}

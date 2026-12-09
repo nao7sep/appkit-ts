@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  StorageRootVariableError,
   ensureStorageRoot,
   ensureStorageRootSync,
   expandEnvReferences,
@@ -30,12 +31,23 @@ afterEach(async () => {
 });
 
 describe("node/storage-root", () => {
-  it("expands $VAR, ${VAR}, %VAR%, and ~ in a single pass and rejects unset env vars", () => {
-    const env = { BASE: "/opt/data", SUB: "demo", TRICKY: "$SUB/%SUB%" };
+  it("expands $VAR, ${VAR}, %VAR%, and ~ in a single pass and rejects unset or empty env vars", () => {
+    const env = { BASE: "/opt/data", SUB: "demo", TRICKY: "$SUB/%SUB%", EMPTY: "", BLANK: "   " };
     expect(expandEnvReferences("$BASE/${SUB}/%SUB%", env)).toBe("/opt/data/demo/demo");
     // Single-pass: $SUB and %SUB% inside $TRICKY are NOT re-expanded.
     expect(expandEnvReferences("$TRICKY", env)).toBe("$SUB/%SUB%");
+    expect(() => expandEnvReferences("$MISSING/sub", env)).toThrow(StorageRootVariableError);
     expect(() => expandEnvReferences("$MISSING/sub", env)).toThrow(/unset environment variable/i);
+    // Empty and whitespace-only env vars must throw rather than collapsing `${EMPTY}photos` -> `~/photos`.
+    expect(() => expandEnvReferences("${EMPTY}photos", env)).toThrow(StorageRootVariableError);
+    expect(() => expandEnvReferences("${BLANK}photos", env)).toThrow(StorageRootVariableError);
+    expect(() =>
+      resolveStorageRoot({
+        appName: "demo",
+        homeDirectory: "/home/alice",
+        env: { DEMO_DATA_DIR: "${EMPTY}photos", EMPTY: "" },
+      }),
+    ).toThrow(/empty environment variable/i);
 
     expect(resolvePathFromHome("~/custom", "/home/alice", env)).toBe("/home/alice/custom");
     expect(resolvePathFromHome("relative/dir", "/home/alice", env)).toBe(

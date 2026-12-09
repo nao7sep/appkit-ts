@@ -30,6 +30,24 @@ describe("core/credentials", () => {
     expect(maskCredentials("Authorization: Bearer tok_1234567890")).toBe(
       `Authorization: Bearer ${REDACTED}`,
     );
+    expect(maskCredentials("Authorization: AWS4-HMAC-SHA256 Credential=abc/123")).toBe(
+      `Authorization: AWS4-HMAC-SHA256 ${REDACTED}`,
+    );
+    // Scheme-less authorization values must redact completely (never leak first token).
+    expect(maskCredentials("authorization: sk_live_abc123 expired")).toBe(
+      `authorization: ${REDACTED}`,
+    );
+    // Token-only userinfo, non-HTTP schemes, and passwords containing `@`.
+    expect(maskCredentials("https://ghp_secret123@github.com/org/repo")).toBe(
+      `https://${REDACTED}@github.com/org/repo`,
+    );
+    expect(maskCredentials("postgres://admin:p@ss:word@db.internal:5432/app")).toBe(
+      `postgres://${REDACTED}@db.internal:5432/app`,
+    );
+    // Linear time on colon-heavy input without backtracking.
+    const colonHeavy = `https://${":".repeat(20_000)}not-a-user`;
+    expect(maskCredentials(colonHeavy)).toBe(colonHeavy);
+
     expect(maskCredentials('{"x-api-key": "sk-ant-api03-abcdef123456"}')).toBe(
       `{"x-api-key": "${REDACTED}"}`,
     );

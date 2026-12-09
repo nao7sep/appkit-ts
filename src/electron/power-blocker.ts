@@ -40,7 +40,7 @@ export class WorkPowerBlocker {
   }
 
   acquire(signal?: AbortSignal): () => void {
-    if (signal?.aborted || this.stopped) return () => {};
+    if (signal?.aborted) return () => {};
 
     this.active += 1;
     this.sync();

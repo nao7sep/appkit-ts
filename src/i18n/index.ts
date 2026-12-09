@@ -269,7 +269,8 @@ export interface Translator<C extends Catalogue = Catalogue> {
 
 /**
  * Create a pure TypeScript translator backed by an isolated `i18next` instance
- * (`keySeparator: false`, `nsSeparator: false`, `skipOnVariables: true`) plus
+ * (`keySeparator: false`, `nsSeparator: false`, `skipOnVariables: true`,
+ * disabled `$t()` nesting, and `replace`-isolated interpolation values) plus
  * `Intl.PluralRules`, `Intl.NumberFormat`, and `Intl.ListFormat`.
  */
 export function createTranslator<C extends Catalogue>(
@@ -303,6 +304,9 @@ export function createTranslator<C extends Catalogue>(
       suffix: "}",
       escapeValue: false,
       skipOnVariables: true,
+      // Disable $t(...) nesting so user text or translations cannot trigger recursive lookups.
+      nestingPrefix: "\u0000",
+      nestingSuffix: "\u0000",
     },
     missingInterpolationHandler: (_text, match) => match[0] ?? "",
   });
@@ -352,7 +356,11 @@ export function createTranslator<C extends Catalogue>(
       key,
       typeof values?.count === "number" ? values.count : undefined,
     );
-    return values ? instance.t(flatKey, { ...values }) : instance.t(flatKey);
+    // Pass values through `replace` so placeholders named `lng`, `ns`, `context`,
+    // `keyPrefix`, `ordinal`, or `postProcess` never collide with i18next options.
+    return values
+      ? instance.t(flatKey, { replace: { ...values } })
+      : instance.t(flatKey);
   }
 
   function formatValue(value: MessageValue<CatalogueKey<C>>): string {

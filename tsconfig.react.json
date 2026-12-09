@@ -10,6 +10,7 @@
   },
   "include": ["src/react/**/*.ts", "src/react/**/*.tsx"],
   "references": [
-    { "path": "./tsconfig.core.json" }
+    { "path": "./tsconfig.core.json" },
+    { "path": "./tsconfig.i18n.json" }
   ]
 }

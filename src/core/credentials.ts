@@ -21,11 +21,25 @@ const NORMALIZED_CREDENTIAL_FIELDS = new Set([
 
 const AUTH_SCHEME_FIELDS = new Set(["authorization", "proxyauthorization"]);
 
-const URL_USERINFO_RE = /(https?:\/\/)(?!\[REDACTED\]@)([^/\s@]+):([^/\s@]+)@/gi;
+const ALLOWED_AUTH_SCHEMES = new Set([
+  "bearer",
+  "basic",
+  "digest",
+  "token",
+  "apikey",
+  "hoba",
+  "mutual",
+  "negotiate",
+  "oauth",
+  "scram-sha-256",
+  "vapid",
+  "aws4-hmac-sha256",
+]);
+
 const SIGNED_QUERY_RE =
   /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|signature|sig|api_key|apikey|key|token|access_token)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
 const AUTH_HEADER_RE =
-  /((?:proxy-)?authorization\s*[:=]\s*)([A-Za-z][A-Za-z0-9._-]*\s+)?(?!\[REDACTED\])([^\r\n,;"']+)/gi;
+  /((?:proxy-)?authorization\s*[:=]\s*)(?!\[REDACTED\])([^\r\n,;"']+)/gi;
 const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])([A-Za-z0-9._~+/=-]{6,})/gi;
 const COOKIE_HEADER_RE = /((?:set-)?cookie\s*[:=]\s*)(?!\[REDACTED\])([^\r\n]+)/gi;
 const QUOTED_SECRET_KV_RE =
@@ -42,7 +56,87 @@ function normalizeFieldName(key: string): string {
 function maskAuthorizationValue(raw: string): string {
   const trimmed = raw.trim();
   const match = /^([A-Za-z][A-Za-z0-9._-]*)\s+\S/.exec(trimmed);
-  return match ? `${match[1]} ${REDACTED}` : REDACTED;
+  if (match && ALLOWED_AUTH_SCHEMES.has(match[1]!.toLowerCase())) {
+    return `${match[1]} ${REDACTED}`;
+  }
+  return REDACTED;
+}
+
+function isSchemeChar(code: number): boolean {
+  return (
+    (code >= 0x41 && code <= 0x5a) || // A-Z
+    (code >= 0x61 && code <= 0x7a) || // a-z
+    (code >= 0x30 && code <= 0x39) || // 0-9
+    code === 0x2b || // +
+    code === 0x2d || // -
+    code === 0x2e // .
+  );
+}
+
+function isSchemeStartChar(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+function isAuthorityTerminator(code: number): boolean {
+  return (
+    code <= 0x20 || // control chars + space
+    code === 0x2f || // /
+    code === 0x3f || // ?
+    code === 0x23 || // #
+    code === 0x22 || // "
+    code === 0x27 || // '
+    code === 0x29 || // )
+    code === 0x3e || // >
+    code === 0x2c || // ,
+    code === 0x3b // ;
+  );
+}
+
+/**
+ * Mask URL userinfo (`scheme://userinfo@host`, including token-only userinfo,
+ * non-HTTP schemes like `postgres://`, and passwords containing `@`) in a
+ * single O(n) linear pass without regex backtracking.
+ */
+function maskUrlUserinfo(text: string): string {
+  let searchFrom = 0;
+  let out = "";
+  let copiedUpTo = 0;
+
+  while (searchFrom < text.length) {
+    const sep = text.indexOf("://", searchFrom);
+    if (sep < 0) break;
+
+    // Verify a valid RFC 3986 scheme immediately precedes `://`.
+    let schemeStart = sep;
+    while (schemeStart > 0 && isSchemeChar(text.charCodeAt(schemeStart - 1))) {
+      schemeStart -= 1;
+    }
+    const validScheme =
+      schemeStart < sep && isSchemeStartChar(text.charCodeAt(schemeStart));
+
+    const authStart = sep + 3;
+    let authEnd = authStart;
+    let lastAt = -1;
+    while (authEnd < text.length && !isAuthorityTerminator(text.charCodeAt(authEnd))) {
+      if (text.charCodeAt(authEnd) === 0x40) {
+        lastAt = authEnd;
+      }
+      authEnd += 1;
+    }
+
+    if (validScheme && lastAt > authStart && lastAt + 1 < authEnd) {
+      const userinfo = text.slice(authStart, lastAt);
+      if (userinfo !== REDACTED) {
+        out += text.slice(copiedUpTo, authStart) + REDACTED;
+        copiedUpTo = lastAt;
+      }
+    }
+
+    searchFrom = authEnd;
+  }
+
+  if (copiedUpTo === 0) return text;
+  return out + text.slice(copiedUpTo);
 }
 
 function escapeRegExp(literal: string): string {
@@ -67,12 +161,12 @@ export function maskCredentials(
     result = result.replace(new RegExp(escapeRegExp(secret), "g"), REDACTED);
   }
 
-  result = result.replace(URL_USERINFO_RE, `$1${REDACTED}@`);
+  result = maskUrlUserinfo(result);
   result = result.replace(SIGNED_QUERY_RE, `$1${REDACTED}`);
   result = result.replace(
     AUTH_HEADER_RE,
-    (_match, prefix: string, scheme: string | undefined) =>
-      `${prefix}${scheme ?? ""}${REDACTED}`,
+    (_match, prefix: string, value: string) =>
+      `${prefix}${maskAuthorizationValue(value)}`,
   );
   result = result.replace(BEARER_OR_BASIC_RE, `$1 ${REDACTED}`);
   result = result.replace(COOKIE_HEADER_RE, `$1${REDACTED}`);

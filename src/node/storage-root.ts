@@ -3,8 +3,12 @@ import { chmod, mkdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+const ENV_VAR_PATTERN =
+  /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g;
+
 /**
- * Expand `${VAR}`, `$VAR`, and `%VAR%` environment references.
+ * Expand `${VAR}`, `$VAR`, and `%VAR%` environment references in a single pass
+ * so `$` or `%` characters inside expanded values are never re-expanded.
  * Throws if a referenced variable is unset so an undefined override like
  * `$MISSING/sub` can never silently collapse to `/sub`.
  */
@@ -12,20 +16,19 @@ export function expandEnvReferences(
   value: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const expand = (_match: string, name: string): string => {
-    const resolved = env[name];
-    if (resolved === undefined) {
-      throw new Error(
-        `Path "${value}" references unset environment variable "${name}".`,
-      );
-    }
-    return resolved;
-  };
-
-  return value
-    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, expand)
-    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, expand)
-    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, expand);
+  return value.replace(
+    ENV_VAR_PATTERN,
+    (_match, braced: string | undefined, dollar: string | undefined, percent: string | undefined) => {
+      const name = braced ?? dollar ?? percent!;
+      const resolved = env[name];
+      if (resolved === undefined) {
+        throw new Error(
+          `Path "${value}" references unset environment variable "${name}".`,
+        );
+      }
+      return resolved;
+    },
+  );
 }
 
 /**

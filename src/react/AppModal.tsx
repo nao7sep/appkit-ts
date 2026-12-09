@@ -1,22 +1,50 @@
 import { Modal, VisuallyHidden } from "@mantine/core";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { installWebkitImeEscapeGuard, isComposingEvent } from "./ime.js";
 
-const openModalStack: symbol[] = [];
+interface ModalStackEntry {
+  readonly id: symbol;
+  readonly parentId: symbol | null;
+  readonly getContentEl: () => HTMLElement | null;
+}
 
-function registerModal(id: symbol): void {
-  if (!openModalStack.includes(id)) {
-    openModalStack.push(id);
+const openModalStack: ModalStackEntry[] = [];
+const escapeConsumedByDropdown = new WeakSet<KeyboardEvent>();
+const ModalNestingContext = createContext<symbol | null>(null);
+
+function registerModal(entry: ModalStackEntry): void {
+  if (openModalStack.some((item) => item.id === entry.id)) return;
+  // If a nested child modal registered earlier during the same React commit
+  // (bottom-up layout/effect order), insert the parent directly before its
+  // earliest child so the child stays on top of the stack.
+  const firstChildIndex = openModalStack.findIndex(
+    (item) => item.parentId === entry.id,
+  );
+  if (firstChildIndex >= 0) {
+    openModalStack.splice(firstChildIndex, 0, entry);
+  } else {
+    openModalStack.push(entry);
   }
 }
 
 function unregisterModal(id: symbol): void {
-  const index = openModalStack.indexOf(id);
+  const index = openModalStack.findIndex((item) => item.id === id);
   if (index >= 0) openModalStack.splice(index, 1);
 }
 
 function isTopModal(id: symbol): boolean {
-  return openModalStack.length > 0 && openModalStack[openModalStack.length - 1] === id;
+  return (
+    openModalStack.length > 0 &&
+    openModalStack[openModalStack.length - 1]!.id === id
+  );
 }
 
 function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
@@ -24,6 +52,20 @@ function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
   if (el.closest('[aria-hidden="true"], [inert]')) return false;
   if ((el as HTMLButtonElement).disabled) return false;
   return true;
+}
+
+function hasOpenDropdownForModal(contentEl: HTMLElement | null): boolean {
+  if (typeof document !== "undefined") {
+    if (document.querySelector("[data-mantine-dropdown], [data-menu-dropdown]")) {
+      return true;
+    }
+  }
+  if (contentEl) {
+    if (contentEl.querySelector('[aria-expanded="true"][aria-haspopup]')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function defaultRestoreFocus(
@@ -35,18 +77,17 @@ function defaultRestoreFocus(
     return;
   }
 
-  // If another dialog remains open underneath, focus inside the topmost one.
-  if (typeof document !== "undefined") {
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-    const topDialog = dialogs[dialogs.length - 1] ?? null;
-    if (topDialog && isUsableFocusTarget(topDialog)) {
-      const focusable = topDialog.querySelector<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (isUsableFocusTarget(focusable)) {
-        focusable.focus();
-        return;
-      }
+  // Walk the managed modal stack from top down (not arbitrary DOM order) when
+  // another AppModal remains open underneath.
+  for (let i = openModalStack.length - 1; i >= 0; i -= 1) {
+    const contentEl = openModalStack[i]!.getContentEl();
+    if (!contentEl || !isUsableFocusTarget(contentEl)) continue;
+    const focusable = contentEl.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    if (isUsableFocusTarget(focusable)) {
+      focusable.focus();
+      return;
     }
   }
 
@@ -97,12 +138,14 @@ export function AppModal({
   zIndex,
 }: AppModalProps) {
   const reactId = useId();
+  const parentStackId = useContext(ModalNestingContext);
   const stackIdRef = useRef<symbol | null>(null);
   if (stackIdRef.current === null) {
     stackIdRef.current = Symbol(`AppModal:${reactId}`);
   }
   const stackId = stackIdRef.current;
 
+  const contentRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const mountedOpenRef = useRef(false);
@@ -124,6 +167,18 @@ export function AppModal({
     wasOpenRef.current = false;
   }
 
+  useLayoutEffect(() => {
+    if (!opened) return;
+    registerModal({
+      id: stackId,
+      parentId: parentStackId,
+      getContentEl: () => contentRef.current,
+    });
+    return () => {
+      unregisterModal(stackId);
+    };
+  }, [opened, stackId, parentStackId]);
+
   useEffect(() => {
     if (!opened) {
       openerRef.current = null;
@@ -131,34 +186,47 @@ export function AppModal({
     }
 
     mountedOpenRef.current = true;
-    registerModal(stackId);
     const uninstallImeGuard = installWebkitImeEscapeGuard();
+
+    // Capture-phase snapshot detects open dropdowns BEFORE Mantine's own
+    // keydown handler unmounts the dropdown on the same Escape event.
+    const handleKeyDownCapture = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      if (!isTopModal(stackId)) return;
+      if (hasOpenDropdownForModal(contentRef.current)) {
+        escapeConsumedByDropdown.add(event);
+      }
+    };
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
-      if (!isTopModal(stackId)) return;
-      if (closeDisabledRef.current) return;
-      if (isComposingEvent(event)) return;
+      if (event.defaultPrevented) return;
+      if (escapeConsumedByDropdown.has(event)) return;
       if (
-        typeof document !== "undefined" &&
-        document.querySelector("[data-menu-dropdown], .mantine-Popover-dropdown")
+        event.target instanceof Element &&
+        event.target.closest("[data-mantine-stop-propagation]")
       ) {
         return;
       }
+      if (!isTopModal(stackId)) return;
+      if (closeDisabledRef.current) return;
+      if (isComposingEvent(event)) return;
+
       event.preventDefault();
       event.stopPropagation();
       onCloseRef.current();
     };
 
     if (typeof window !== "undefined") {
+      window.addEventListener("keydown", handleKeyDownCapture, true);
       window.addEventListener("keydown", handleKeyDown);
     }
 
     return () => {
       mountedOpenRef.current = false;
-      unregisterModal(stackId);
       uninstallImeGuard();
       if (typeof window !== "undefined") {
+        window.removeEventListener("keydown", handleKeyDownCapture, true);
         window.removeEventListener("keydown", handleKeyDown);
       }
 
@@ -195,6 +263,9 @@ export function AppModal({
     >
       <Modal.Overlay />
       <Modal.Content
+        ref={(node) => {
+          contentRef.current = node;
+        }}
         aria-busy={closeDisabled || undefined}
         style={{
           display: "flex",
@@ -222,39 +293,41 @@ export function AppModal({
           />
         </Modal.Header>
 
-        {headerBand ? (
-          <div style={{ flexShrink: 0 }}>{headerBand}</div>
-        ) : null}
+        <ModalNestingContext.Provider value={stackId}>
+          {headerBand ? (
+            <div style={{ flexShrink: 0 }}>{headerBand}</div>
+          ) : null}
 
-        <Modal.Body
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: "auto",
-            padding: "1rem 1.25rem",
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          {children}
-        </Modal.Body>
-
-        {footer ? (
-          <div
+          <Modal.Body
             style={{
-              flexShrink: 0,
-              padding: "0.75rem 1.25rem",
-              borderTop: borderless
-                ? "none"
-                : "1px solid var(--mantine-color-default-border)",
+              flex: 1,
+              minHeight: 0,
+              overflowY: "auto",
+              padding: "1rem 1.25rem",
               display: "flex",
-              justifyContent: "flex-end",
-              gap: "0.5rem",
+              flexDirection: "column",
             }}
           >
-            {footer}
-          </div>
-        ) : null}
+            {children}
+          </Modal.Body>
+
+          {footer ? (
+            <div
+              style={{
+                flexShrink: 0,
+                padding: "0.75rem 1.25rem",
+                borderTop: borderless
+                  ? "none"
+                  : "1px solid var(--mantine-color-default-border)",
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: "0.5rem",
+              }}
+            >
+              {footer}
+            </div>
+          ) : null}
+        </ModalNestingContext.Provider>
       </Modal.Content>
     </Modal.Root>
   );

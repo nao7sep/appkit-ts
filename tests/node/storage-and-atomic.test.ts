@@ -1,6 +1,8 @@
 import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ensureStorageRoot,
@@ -28,9 +30,11 @@ afterEach(async () => {
 });
 
 describe("node/storage-root", () => {
-  it("expands $VAR, ${VAR}, %VAR%, and ~ and rejects unset env vars", () => {
-    const env = { BASE: "/opt/data", SUB: "demo" };
+  it("expands $VAR, ${VAR}, %VAR%, and ~ in a single pass and rejects unset env vars", () => {
+    const env = { BASE: "/opt/data", SUB: "demo", TRICKY: "$SUB/%SUB%" };
     expect(expandEnvReferences("$BASE/${SUB}/%SUB%", env)).toBe("/opt/data/demo/demo");
+    // Single-pass: $SUB and %SUB% inside $TRICKY are NOT re-expanded.
+    expect(expandEnvReferences("$TRICKY", env)).toBe("$SUB/%SUB%");
     expect(() => expandEnvReferences("$MISSING/sub", env)).toThrow(/unset environment variable/i);
 
     expect(resolvePathFromHome("~/custom", "/home/alice", env)).toBe("/home/alice/custom");
@@ -113,5 +117,30 @@ describe("node/atomic-file", () => {
     expect(writeFileAtomicSync(file, "hello", { mode: 0o600 })).toBe(false);
     expect(writeFileAtomicSync(file, "world")).toBe(true);
     expect(await readFile(file, "utf8")).toBe("world");
+  });
+
+  it("works inside worker_threads without calling set-umask", async () => {
+    const dir = await makeTempDir();
+    const target = join(dir, "worker-file.txt");
+    const moduleUrl = pathToFileURL(join(process.cwd(), "dist/node/atomic-file.js")).href;
+
+    await new Promise<void>((resolve, reject) => {
+      const worker = new Worker(
+        `
+        import { workerData, parentPort } from "node:worker_threads";
+        import { writeFileAtomic } from ${JSON.stringify(moduleUrl)};
+        await writeFileAtomic(workerData.target, "from-worker");
+        parentPort.postMessage("ok");
+        `,
+        { eval: true, workerData: { target } },
+      );
+      worker.once("message", () => resolve());
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (code !== 0) reject(new Error(`Worker exited with code ${code}`));
+      });
+    });
+
+    expect(await readFile(target, "utf8")).toBe("from-worker");
   });
 });

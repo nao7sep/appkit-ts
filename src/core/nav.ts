@@ -28,11 +28,11 @@ export function nextIndex(
     case "next":
       return current < 0 ? 0 : Math.min(last, current + 1);
     case "prev":
-      return current < 0 ? last : Math.max(0, current - 1);
+      return current < 0 ? last : Math.max(0, Math.min(last, current - 1));
     case "page-next":
       return current < 0 ? 0 : Math.min(last, current + step);
     case "page-prev":
-      return current < 0 ? last : Math.max(0, current - step);
+      return current < 0 ? last : Math.max(0, Math.min(last, current - step));
   }
 }
 
@@ -123,16 +123,13 @@ export function hasPrimaryModifier(
 }
 
 /**
- * Match zoom-in shortcuts, including WebKit reporting unshifted keys on
- * Cmd+Shift+Equal (US) and Cmd+Shift+Semicolon (JIS).
+ * Match zoom-in shortcuts, including plain `Cmd/Ctrl+=`, `+`, and WebKit
+ * reporting unshifted keys on Cmd+Shift+Equal (US) and Cmd+Shift+Semicolon (JIS).
  */
 export function isZoomInKey(event: ZoomKeyEventLike, isApple: boolean): boolean {
   if (!hasPrimaryModifier(event, isApple)) return false;
-  if (event.key === "+") return true;
-  return (
-    event.shiftKey &&
-    (event.code === "Equal" || event.code === "Semicolon")
-  );
+  if (event.key === "+" || event.key === "=" || event.code === "Equal") return true;
+  return event.shiftKey && event.code === "Semicolon";
 }
 
 export function isZoomOutKey(event: ZoomKeyEventLike, isApple: boolean): boolean {

@@ -359,6 +359,15 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     });
   }
 
+  const clear = (keyId: string): Promise<void> => {
+    assertValidKeyId(keyId);
+    return enqueue(() =>
+      mutateKeys((keys) => {
+        delete keys[keyId];
+      }),
+    );
+  };
+
   return {
     checkFile() {
       return enqueue(() => inspectFile());
@@ -397,7 +406,7 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       assertValidKeyId(keyId);
       const trimmed = value.trim();
       if (trimmed.length === 0) {
-        return this.clear(keyId);
+        return clear(keyId);
       }
       return enqueue(() =>
         mutateKeys((keys) => {
@@ -405,13 +414,6 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
         }),
       );
     },
-    clear(keyId) {
-      assertValidKeyId(keyId);
-      return enqueue(() =>
-        mutateKeys((keys) => {
-          delete keys[keyId];
-        }),
-      );
-    },
+    clear,
   };
 }

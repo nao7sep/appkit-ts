@@ -1,7 +1,7 @@
 {
   "name": "appkit-ts",
   "version": "0.1.0",
-  "description": "Shared TypeScript foundation with strict runtime-isolated subpath exports for core, counts, React/Mantine, Node.js, and Electron.",
+  "description": "Shared TypeScript foundation with strict runtime-isolated subpath exports for core, i18n, counts, React/Mantine, Node.js, and Electron.",
   "author": {
     "name": "Yoshinao Inoguchi",
     "email": "yoshinao@inoguchi.com",
@@ -9,6 +9,7 @@
   },
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "packageManager": "npm@12.2.2",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
@@ -16,24 +17,35 @@
   "exports": {
     "./core": {
       "types": "./dist/core/index.d.ts",
-      "import": "./dist/core/index.js"
+      "import": "./dist/core/index.js",
+      "default": "./dist/core/index.js"
+    },
+    "./i18n": {
+      "types": "./dist/i18n/index.d.ts",
+      "import": "./dist/i18n/index.js",
+      "default": "./dist/i18n/index.js"
     },
     "./counts": {
       "types": "./dist/counts/index.d.ts",
-      "import": "./dist/counts/index.js"
+      "import": "./dist/counts/index.js",
+      "default": "./dist/counts/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
-      "import": "./dist/react/index.js"
+      "import": "./dist/react/index.js",
+      "default": "./dist/react/index.js"
     },
     "./node": {
       "types": "./dist/node/index.d.ts",
-      "import": "./dist/node/index.js"
+      "import": "./dist/node/index.js",
+      "default": "./dist/node/index.js"
     },
     "./electron": {
       "types": "./dist/electron/index.d.ts",
-      "import": "./dist/electron/index.js"
-    }
+      "import": "./dist/electron/index.js",
+      "default": "./dist/electron/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -41,6 +53,7 @@
     "README.md"
   ],
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc -b",
     "clean": "rm -rf dist *.tsbuildinfo tsconfig.*.tsbuildinfo",
     "typecheck": "tsc -b && tsc --noEmit -p tsconfig.test.json",

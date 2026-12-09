@@ -13,6 +13,7 @@
   "include": ["tests/**/*.ts", "tests/**/*.tsx", "vitest.config.ts"],
   "references": [
     { "path": "./tsconfig.core.json" },
+    { "path": "./tsconfig.i18n.json" },
     { "path": "./tsconfig.counts.json" },
     { "path": "./tsconfig.react.json" },
     { "path": "./tsconfig.node.json" },

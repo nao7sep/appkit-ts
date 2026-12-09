@@ -11,7 +11,7 @@ export interface AboutModalLabels {
   readonly title: string;
   readonly versionText?: string;
   readonly githubLabel: string;
-  readonly developerLabel: string;
+  readonly developerLabel?: string;
   readonly closeLabel: string;
   readonly linkError: (detail: string) => string;
   readonly dismissLabel?: string;
@@ -24,17 +24,16 @@ export interface AboutModalProps {
   readonly version: string;
   readonly description: string;
   readonly repoUrl: string;
+  /** Optional developer profile/homepage URL. Rendered only when both URL and `labels.developerLabel` are provided. */
   readonly developerUrl?: string;
+  /** Optional copyright notice (e.g. `"© 2026 Author"`). */
   readonly copyright?: string;
+  /** Optional license label (e.g. `"MIT"`). */
   readonly license?: string;
   readonly onOpenExternal: (url: string) => Promise<void> | void;
   readonly labels: AboutModalLabels;
   readonly fallbackFocus?: () => HTMLElement | null;
 }
-
-const DEFAULT_DEVELOPER_URL = "https://x.com/nao7sep";
-const DEFAULT_COPYRIGHT = "© 2026 Yoshinao Inoguchi";
-const DEFAULT_LICENSE = "MIT";
 
 export function AboutModal({
   opened,
@@ -43,9 +42,9 @@ export function AboutModal({
   version,
   description,
   repoUrl,
-  developerUrl = DEFAULT_DEVELOPER_URL,
-  copyright = DEFAULT_COPYRIGHT,
-  license = DEFAULT_LICENSE,
+  developerUrl,
+  copyright,
+  license,
   onOpenExternal,
   labels,
   fallbackFocus,
@@ -89,6 +88,10 @@ export function AboutModal({
     });
   };
 
+  const legalParts = [copyright, license].filter(
+    (part): part is string => typeof part === "string" && part.length > 0,
+  );
+
   return (
     <AppModal
       opened={opened}
@@ -126,14 +129,16 @@ export function AboutModal({
           >
             {labels.githubLabel}
           </Button>
-          <Button
-            variant="default"
-            size="sm"
-            rightSection={<ExternalLink size={14} aria-hidden="true" />}
-            onClick={() => void handleOpenLink("developer", developerUrl)}
-          >
-            {labels.developerLabel}
-          </Button>
+          {developerUrl && labels.developerLabel ? (
+            <Button
+              variant="default"
+              size="sm"
+              rightSection={<ExternalLink size={14} aria-hidden="true" />}
+              onClick={() => void handleOpenLink("developer", developerUrl)}
+            >
+              {labels.developerLabel}
+            </Button>
+          ) : null}
         </Group>
 
         {failures.repo ? (
@@ -156,9 +161,11 @@ export function AboutModal({
           </OperationResult>
         ) : null}
 
-        <Text size="xs" c="dimmed">
-          {copyright} · {license}
-        </Text>
+        {legalParts.length > 0 ? (
+          <Text size="xs" c="dimmed">
+            {legalParts.join(" · ")}
+          </Text>
+        ) : null}
       </Stack>
     </AppModal>
   );

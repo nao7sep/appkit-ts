@@ -65,6 +65,10 @@ export function cancelOpenMessageDialogs(): void {
  * Show a native Electron message box with `noLink: true`, automatic visible
  * owner selection, `AbortController` support for `cancelOpenMessageDialogs()`,
  * and bounds-checked button response resolution.
+ *
+ * `cancelId` is forwarded to Electron only when explicitly supplied so
+ * Electron's own Cancel/No detection remains intact; when aborted via
+ * `cancelOpenMessageDialogs()`, resolves to `options.cancelId ?? -1`.
  */
 export async function showMessageDialog(
   options: MessageDialogOptions,
@@ -72,7 +76,7 @@ export async function showMessageDialog(
   const buttons =
     options.buttons && options.buttons.length > 0 ? [...options.buttons] : ["OK"];
   const defaultId = options.defaultId ?? 0;
-  const cancelId = options.cancelId ?? defaultId;
+  const abortedResult = options.cancelId ?? -1;
 
   const owner =
     options.owner !== undefined
@@ -95,7 +99,7 @@ export async function showMessageDialog(
       : {}),
     buttons,
     defaultId,
-    cancelId,
+    ...(options.cancelId !== undefined ? { cancelId: options.cancelId } : {}),
     noLink: true,
     signal: abort.signal,
   };
@@ -112,7 +116,7 @@ export async function showMessageDialog(
 
     const cancel = (): void => {
       abort.abort();
-      finish(() => resolve(cancelId));
+      finish(() => resolve(abortedResult));
     };
 
     openDialogs.add(cancel);
@@ -125,7 +129,7 @@ export async function showMessageDialog(
       ({ response }) => {
         const valid =
           Number.isInteger(response) && response >= 0 && response < buttons.length;
-        finish(() => resolve(valid ? response : cancelId));
+        finish(() => resolve(valid ? response : abortedResult));
       },
       (error: unknown) => {
         finish(() => reject(error));

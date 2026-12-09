@@ -68,6 +68,53 @@ describe("react/AppModal", () => {
     expect(closeFirst).not.toHaveBeenCalled();
   });
 
+  it("keeps nested same-commit child modal on top and respects defaultPrevented, stopPropagation, and capture-phase dropdowns", () => {
+    const closeParent = vi.fn();
+    const closeChild = vi.fn();
+
+    render(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={closeParent} title="Parent">
+          <AppModal opened onClose={closeChild} title="Child">
+            <div data-mantine-stop-propagation>
+              <button type="button">Stop target</button>
+            </div>
+          </AppModal>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    // Target inside [data-mantine-stop-propagation] does not close modal
+    const stopBtn = screen.getByRole("button", { name: "Stop target" });
+    fireEvent.keyDown(stopBtn, { key: "Escape" });
+    expect(closeChild).not.toHaveBeenCalled();
+    expect(closeParent).not.toHaveBeenCalled();
+
+    // Already defaultPrevented Escape does not close modal
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    prevented.preventDefault();
+    window.dispatchEvent(prevented);
+    expect(closeChild).not.toHaveBeenCalled();
+
+    // Open dropdown removed by another capture listener on the same Escape press
+    // still blocks modal close (no capture/bubble race).
+    const dropdown = document.createElement("div");
+    dropdown.setAttribute("data-mantine-dropdown", "true");
+    document.body.appendChild(dropdown);
+    const removeOnCapture = (): void => {
+      dropdown.remove();
+    };
+    window.addEventListener("keydown", removeOnCapture, true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    window.removeEventListener("keydown", removeOnCapture, true);
+    expect(closeChild).not.toHaveBeenCalled();
+
+    // Normal Escape closes child first (not parent!), even when opened in same commit.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closeChild).toHaveBeenCalledTimes(1);
+    expect(closeParent).not.toHaveBeenCalled();
+  });
+
   it("captures and restores opener focus on close, unmount, and in React StrictMode", async () => {
     function Harness() {
       const [opened, setOpened] = useState(false);
@@ -156,12 +203,15 @@ describe("react/AboutModal", () => {
           appName="DemoApp"
           version="1.2.3"
           description="Short summary."
-          repoUrl="https://github.com/nao7sep/demo"
+          repoUrl="https://github.com/example/demo"
+          developerUrl="https://example.com/dev"
+          copyright="© 2026 Example"
+          license="MIT"
           onOpenExternal={onOpenExternal}
           labels={{
             title: "About DemoApp",
             githubLabel: "GitHub",
-            developerLabel: "X (@nao7sep)",
+            developerLabel: "Developer",
             closeLabel: "Close",
             linkError: (detail) => `Could not open link: ${detail}`,
           }}
@@ -183,7 +233,7 @@ describe("react/AboutModal", () => {
 
     // Now test a real failure followed by clearing on close.
     onOpenExternal.mockRejectedValueOnce(new Error("blocked"));
-    fireEvent.click(screen.getByRole("button", { name: "X (@nao7sep)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Developer" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -197,18 +247,42 @@ describe("react/AboutModal", () => {
           appName="DemoApp"
           version="1.2.3"
           description="Short summary."
-          repoUrl="https://github.com/nao7sep/demo"
+          repoUrl="https://github.com/example/demo"
           onOpenExternal={onOpenExternal}
           labels={{
             title: "About DemoApp",
             githubLabel: "GitHub",
-            developerLabel: "X (@nao7sep)",
             closeLabel: "Close",
             linkError: (detail) => `Could not open link: ${detail}`,
           }}
         />
       </MantineProvider>,
     );
+  });
+
+  it("omits optional developer button and copyright line when not provided", () => {
+    render(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened
+          onClose={() => {}}
+          appName="NeutralApp"
+          version="0.1.0"
+          description="Neutral description."
+          repoUrl="https://github.com/example/neutral"
+          onOpenExternal={() => {}}
+          labels={{
+            title: "About NeutralApp",
+            githubLabel: "GitHub",
+            closeLabel: "Close",
+            linkError: (detail) => detail,
+          }}
+        />
+      </MantineProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "GitHub" })).toBeTruthy();
+    expect(screen.queryByText(/Yoshinao/)).toBeNull();
   });
 });
 

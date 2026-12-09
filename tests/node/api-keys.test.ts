@@ -104,6 +104,11 @@ describe("node/api-keys store", () => {
     await store.clear("openai");
     expect(await store.peek("openai")).toBeNull();
 
+    // Detached write method clearing with blank value does not rely on `this`.
+    const { write: detachedWrite } = store;
+    await detachedWrite("google", "   ");
+    expect(await store.peek("google")).toBeNull();
+
     // Malformed JSON does NOT leak raw secret bytes in error reason
     await writeFile(filePath, '{"keys": {"google": "super-secret-leak-999"', "utf8");
     const bad = await readApiKeysFile(filePath, { owner: "mumbler" });

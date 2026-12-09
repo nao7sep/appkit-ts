@@ -1,5 +1,5 @@
 import { Fragment, createElement, type ReactNode } from "react";
-import type { Catalogue, CatalogueKey, Translator } from "../core/i18n.js";
+import type { Catalogue, CatalogueKey, Translator } from "../i18n/index.js";
 
 export interface RichRenderOptions {
   /** Convert `\n` characters in literal text segments into `<br />` elements. Default: false. */

@@ -326,19 +326,18 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
     });
   }
 
-  async function handleFileBackup(input: BackupFileInput): Promise<void> {
+  async function handleFileBackup(
+    input: BackupFileInput,
+    snapshotBytes: Buffer | null,
+  ): Promise<void> {
     await seedPriorManifests();
 
     let sha256: string;
     let byteSize: number;
 
-    if ("bytes" in input) {
-      const buf =
-        typeof input.bytes === "string"
-          ? Buffer.from(input.bytes, "utf8")
-          : Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
-      sha256 = createHash("sha256").update(buf).digest("hex");
-      byteSize = buf.length;
+    if (snapshotBytes !== null) {
+      sha256 = createHash("sha256").update(snapshotBytes).digest("hex");
+      byteSize = snapshotBytes.length;
 
       if (
         latestShaByPath.get(input.logicalPath) === sha256 &&
@@ -347,8 +346,8 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
         return;
       }
 
-      await storeBlobBytes(blobsDir, buf);
-    } else {
+      await storeBlobBytes(blobsDir, snapshotBytes);
+    } else if ("filePath" in input) {
       const stored = await storeBlobFromFile(
         blobsDir,
         input.filePath,
@@ -363,6 +362,8 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
       ) {
         return;
       }
+    } else {
+      return;
     }
 
     await appendManifestEntry({
@@ -376,24 +377,18 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
     latestShaByPath.set(input.logicalPath, sha256);
   }
 
-  async function handleAiExchangeBackup(input: BackupAiExchangeInput): Promise<void> {
-    const sanitized = sanitizeSecrets(
-      {
-        request: input.request,
-        response: input.response,
-        ...(input.usage !== undefined ? { usage: input.usage } : {}),
-      },
-      input.secrets ?? [],
-    );
-    const bytes = Buffer.from(`${JSON.stringify(sanitized, null, 2)}\n`, "utf8");
+  async function handleAiExchangeBackup(
+    meta: Pick<BackupAiExchangeInput, "provider" | "model" | "operation">,
+    bytes: Buffer,
+  ): Promise<void> {
     const sha256 = await storeBlobBytes(blobsDir, bytes);
 
     await appendManifestEntry({
       ts: now().toISOString(),
       kind: "ai_exchange",
-      provider: input.provider,
-      model: input.model,
-      ...(input.operation !== undefined ? { operation: input.operation } : {}),
+      provider: meta.provider,
+      model: meta.model,
+      ...(meta.operation !== undefined ? { operation: meta.operation } : {}),
       sha256,
       bytes: bytes.length,
     });
@@ -407,10 +402,48 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
       return manifestFilePath;
     },
     recordFile(input) {
-      return enqueue("file", () => handleFileBackup(input));
+      if (closed) return Promise.resolve();
+      // Copy caller-owned buffers synchronously before enqueuing so subsequent
+      // mutations by the caller cannot corrupt the recorded backup.
+      const snapshotBytes =
+        "bytes" in input
+          ? typeof input.bytes === "string"
+            ? Buffer.from(input.bytes, "utf8")
+            : Buffer.from(Uint8Array.from(input.bytes))
+          : null;
+      return enqueue("file", () => handleFileBackup(input, snapshotBytes));
     },
     recordAiExchange(input) {
-      return enqueue("ai_exchange", () => handleAiExchangeBackup(input));
+      if (closed) return Promise.resolve();
+      // Synchronously sanitize and serialize before enqueuing so caller
+      // mutations to request/response objects after calling recordAiExchange
+      // never affect the persisted exchange.
+      let snapshotBytes: Buffer | null = null;
+      let snapshotError: unknown = null;
+      let hasSnapshotError = false;
+      try {
+        const sanitized = sanitizeSecrets(
+          {
+            request: input.request,
+            response: input.response,
+            ...(input.usage !== undefined ? { usage: input.usage } : {}),
+          },
+          input.secrets ?? [],
+        );
+        snapshotBytes = Buffer.from(`${JSON.stringify(sanitized, null, 2)}\n`, "utf8");
+      } catch (error: unknown) {
+        snapshotError = error;
+        hasSnapshotError = true;
+      }
+      const meta = {
+        provider: input.provider,
+        model: input.model,
+        ...(input.operation !== undefined ? { operation: input.operation } : {}),
+      };
+      return enqueue("ai_exchange", async () => {
+        if (hasSnapshotError) throw snapshotError;
+        await handleAiExchangeBackup(meta, snapshotBytes!);
+      });
     },
     async close(closeOptions: BackupCloseOptions = {}) {
       const { drain = true } = closeOptions;

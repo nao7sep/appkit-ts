@@ -78,6 +78,34 @@ describe("node/logger", () => {
     expect(fallbackRecord.event).toBe("log.serialization_failed");
     expect(fallbackRecord.reason).not.toContain("my-runtime-secret-token");
   });
+
+  it("isolates transient file-write errors instead of permanently disabling file logging", async () => {
+    const root = await makeTempDir();
+    const blockedPath = join(root, "logs-blocked");
+    // Place a regular file where logsDir should be so first write fails with EEXIST/ENOTDIR
+    await writeFile(blockedPath, "blocker", "utf8");
+
+    const stderrLines: string[] = [];
+    const logger = createSessionLogger({
+      logsDir: blockedPath,
+      session: "20261209-030000-utc",
+      writeStderr: (line) => stderrLines.push(line),
+    });
+
+    await logger.info("app.first", "fails to disk");
+    expect(logger.logFilePath()).toBeNull();
+    expect(stderrLines.some((l) => JSON.parse(l).event === "log.write_failed")).toBe(true);
+    expect(stderrLines.some((l) => JSON.parse(l).event === "app.first")).toBe(true);
+
+    // Clear the blocker: subsequent log entries succeed on disk!
+    await rm(blockedPath);
+    await logger.info("app.recovered", "back on disk");
+    await logger.close();
+
+    expect(logger.logFilePath()).not.toBeNull();
+    const diskContent = await readFile(logger.logFilePath()!, "utf8");
+    expect(JSON.parse(diskContent.trim()).event).toBe("app.recovered");
+  });
 });
 
 describe("node/backup-store", () => {
@@ -158,5 +186,45 @@ describe("node/backup-store", () => {
     expect(await readFile(shardedBlobPath(store2.blobsDir, aSha), "utf8")).toBe("hello world");
 
     await store2.close({ drain: false });
+  });
+
+  it("synchronously snapshots Uint8Array and AI exchange payloads before enqueuing", async () => {
+    const root = await makeTempDir();
+    const backupsDir = join(root, "backups");
+    const store = createBackupStore({ backupsDir, session: "20261209-040000-utc" });
+
+    const mutableBytes = new Uint8Array(Buffer.from("original-bytes"));
+    const p1 = store.recordFile({ logicalPath: "buf.bin", bytes: mutableBytes });
+    // Mutate caller buffer immediately after calling recordFile
+    mutableBytes.fill(0x58);
+
+    const mutableReq = { prompt: "original-prompt" };
+    const mutableRes = { text: "original-response" };
+    const p2 = store.recordAiExchange({
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      request: mutableReq,
+      response: mutableRes,
+    });
+    // Mutate caller objects immediately after calling recordAiExchange
+    mutableReq.prompt = "MUTATED";
+    mutableRes.text = "MUTATED";
+
+    await Promise.all([p1, p2]);
+    await store.close({ drain: true });
+
+    const manifest = (await readFile(store.manifestPath()!, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(manifest).toHaveLength(2);
+
+    const fileBlob = await readFile(shardedBlobPath(store.blobsDir, manifest[0].sha256), "utf8");
+    expect(fileBlob).toBe("original-bytes");
+
+    const aiBlob = await readFile(shardedBlobPath(store.blobsDir, manifest[1].sha256), "utf8");
+    expect(aiBlob).toContain("original-prompt");
+    expect(aiBlob).toContain("original-response");
+    expect(aiBlob).not.toContain("MUTATED");
   });
 });

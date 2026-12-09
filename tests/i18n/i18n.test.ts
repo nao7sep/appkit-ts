@@ -18,7 +18,7 @@ import {
   systemLanguage,
   withValuesBelow,
   type Catalogues,
-} from "../../src/core/index.js";
+} from "../../src/i18n/index.js";
 
 const SAMPLE_CATALOGUES = {
   en: {
@@ -27,10 +27,13 @@ const SAMPLE_CATALOGUES = {
     "app.onlyEnglish": "Fallback {value}",
     "app.win": "Press Ctrl+S",
     "app.mac": "Press Cmd+S",
+    "app.reserved": "lng={lng} ns={ns} context={context} keyPrefix={keyPrefix} ordinal={ordinal} postProcess={postProcess}",
+    "app.nesting": "Literal $t(app.win) and {value}",
     "common.lines": "{first}\n{rest}",
   },
   de: {
     "app.greeting": "Hallo, {name}!",
+    "app.reserved": "DE lng={lng} ns={ns} context={context} keyPrefix={keyPrefix} ordinal={ordinal} postProcess={postProcess}",
   },
   es: {},
   fr: {},
@@ -52,7 +55,7 @@ const SAMPLE_CATALOGUES = {
   "zh-Hans": {},
 } as const satisfies Catalogues;
 
-describe("core/i18n", () => {
+describe("i18n", () => {
   it("exposes all 10 supported languages with autonyms", () => {
     expect(LANGUAGES).toHaveLength(10);
     for (const lang of LANGUAGES) {
@@ -133,6 +136,25 @@ describe("core/i18n", () => {
     });
     expect(ja.t("app.items", { count: 3 })).toBe("3件");
     expect(ja.t("app.mac")).toBe("Press Ctrl+S");
+  });
+
+  it("isolates reserved i18next option names and disables $t() nesting", () => {
+    const de = createTranslator({ catalogues: SAMPLE_CATALOGUES, language: "de" });
+    expect(
+      de.t("app.reserved", {
+        lng: "en",
+        ns: "other",
+        context: "alt",
+        keyPrefix: "bad",
+        ordinal: "true",
+        postProcess: "missing",
+      }),
+    ).toBe("DE lng=en ns=other context=alt keyPrefix=bad ordinal=true postProcess=missing");
+
+    const en = createTranslator({ catalogues: SAMPLE_CATALOGUES, language: "en" });
+    expect(en.t("app.nesting", { value: "$t(app.mac)" })).toBe(
+      "Literal $t(app.win) and $t(app.mac)",
+    );
   });
 
   it("exposes parts, segments, and Intl formatters", () => {

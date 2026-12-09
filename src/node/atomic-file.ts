@@ -87,10 +87,8 @@ function flushFdSync(fd: number): void {
 }
 
 function defaultNewFileMode(): number {
-  const currentUmask = process.umask();
-  // Read current umask safely without permanently changing it.
-  process.umask(currentUmask);
-  return 0o666 & ~currentUmask;
+  // Zero-argument process.umask() reads without mutating and works in worker_threads.
+  return 0o666 & ~process.umask();
 }
 
 /**

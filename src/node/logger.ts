@@ -96,7 +96,7 @@ export function createSessionLogger(
 
   const secrets = new Set<string>();
   let resolvedFilePath: string | null = null;
-  let fileUnavailable = logsDir === null;
+  let warnedWriteFailure = false;
   let closed = false;
   let abandoned = false;
   let writeTail: Promise<void> = Promise.resolve();
@@ -149,14 +149,14 @@ export function createSessionLogger(
   function enqueue(line: string): Promise<void> {
     if (abandoned) return Promise.resolve();
 
-    if (closed || fileUnavailable || logsDir === null) {
+    if (closed || logsDir === null) {
       writeStderr(line);
       return Promise.resolve();
     }
 
     const next = writeTail.then(async () => {
       if (abandoned) return;
-      if (fileUnavailable || logsDir === null) {
+      if (logsDir === null) {
         writeStderr(line);
         return;
       }
@@ -169,8 +169,23 @@ export function createSessionLogger(
           encoding: "utf8",
           mode: 0o600,
         });
-      } catch {
-        fileUnavailable = true;
+      } catch (writeError: unknown) {
+        if (!warnedWriteFailure) {
+          warnedWriteFailure = true;
+          const reason =
+            writeError instanceof Error
+              ? maskCredentials(writeError.message, activeSecrets())
+              : maskCredentials(String(writeError), activeSecrets());
+          writeStderr(
+            JSON.stringify({
+              ts: now().toISOString(),
+              level: "warn",
+              event: "log.write_failed",
+              message: "Failed to write log entry to disk; falling back to stderr for failed entries.",
+              reason,
+            }),
+          );
+        }
         writeStderr(line);
       }
     });

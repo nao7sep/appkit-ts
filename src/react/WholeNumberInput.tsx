@@ -31,6 +31,11 @@ export interface WholeNumberInputProps
   readonly issueId?: string;
 }
 
+function splitTokens(value: string | null | undefined): string[] {
+  if (!value) return [];
+  return value.trim().split(/\s+/).filter(Boolean);
+}
+
 /**
  * Text-preserving numeric input (`inputMode="numeric"` instead of `<input type="number">`)
  * so invalid or IME drafts are never silently clamped, rounded, or cleared.
@@ -40,20 +45,38 @@ export function WholeNumberInput({
   onValueChange,
   error,
   issueId,
+  "aria-describedby": ariaDescribedBy,
   ...rest
 }: WholeNumberInputProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const managedTokensRef = useRef<string[]>([]);
   const invalid = Boolean(error);
 
+  // Mantine's Input spreads its internal `aria-describedby: ctx?.describedBy`
+  // AFTER user props, which overwrites consumer-supplied `aria-describedby` on
+  // `<TextInput>`. Merge consumer tokens + `issueId` while preserving any
+  // description/error IDs rendered by Mantine itself.
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el || !issueId) return;
-    if (invalid) {
-      el.setAttribute("aria-describedby", issueId);
-    } else if (el.getAttribute("aria-describedby") === issueId) {
+    if (!el) return;
+
+    const prevManaged = new Set(managedTokensRef.current);
+    const mantineTokens = splitTokens(el.getAttribute("aria-describedby")).filter(
+      (token) => !prevManaged.has(token),
+    );
+    const nextManaged = [
+      ...splitTokens(ariaDescribedBy),
+      ...(invalid ? splitTokens(issueId) : []),
+    ];
+    managedTokensRef.current = nextManaged;
+
+    const merged = [...new Set([...mantineTokens, ...nextManaged])];
+    if (merged.length > 0) {
+      el.setAttribute("aria-describedby", merged.join(" "));
+    } else {
       el.removeAttribute("aria-describedby");
     }
-  }, [invalid, issueId]);
+  }, [ariaDescribedBy, invalid, issueId, rest.description, error]);
 
   return (
     <TextInput

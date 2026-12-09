@@ -4,8 +4,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.{ts,tsx}"],
-    testTimeout: 0,
-    hookTimeout: 0,
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     env: {
       ELECTRON_OVERRIDE_DIST_PATH: "electron-binary-not-used-by-unit-tests",
     },

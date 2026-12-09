@@ -23,6 +23,9 @@ describe("core/nav", () => {
     expect(nextIndex("prev", -1, 4)).toBe(3);
     expect(nextIndex("next", 3, 4)).toBe(3);
     expect(nextIndex("prev", 0, 4)).toBe(0);
+    // Out-of-bounds current >= length clamps cleanly within [0, length - 1]
+    expect(nextIndex("prev", 10, 4)).toBe(3);
+    expect(nextIndex("page-prev", 10, 4, 2)).toBe(3);
     expect(nextIndex("page-next", 1, 10, 5)).toBe(6);
     expect(nextIndex("page-prev", 2, 10, 5)).toBe(0);
     expect(nextIndex("first", 5, 10)).toBe(0);
@@ -60,6 +63,8 @@ describe("core/nav", () => {
 
     const base = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
     expect(isZoomInKey({ ...base, key: "+", code: "Equal" }, true)).toBe(true);
+    // Plain Cmd+= (without Shift) is also zoom-in
+    expect(isZoomInKey({ ...base, key: "=", code: "Equal" }, true)).toBe(true);
     // WebKit JIS Shift+Semicolon & US Shift+Equal with unshifted key
     expect(
       isZoomInKey({ ...base, shiftKey: true, key: ";", code: "Semicolon" }, true),

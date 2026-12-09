@@ -182,6 +182,22 @@ describe("electron/message-dialog", () => {
     cancelOpenMessageDialogs();
     expect(capturedSignal?.aborted).toBe(true);
     expect(await pending).toBe(1);
+
+    // When cancelId is omitted, do not pass cancelId to Electron and resolve to -1 on abort (never defaultId 0!).
+    mockShowMessageBox.mockImplementationOnce(
+      (_owner: unknown, opts: { cancelId?: number }) => {
+        expect("cancelId" in opts).toBe(false);
+        return new Promise(() => {});
+      },
+    );
+    const pendingNoCancel = showMessageDialog({
+      title: "Delete?",
+      message: "Delete item?",
+      buttons: ["Delete", "Cancel"],
+      defaultId: 0,
+    });
+    cancelOpenMessageDialogs();
+    expect(await pendingNoCancel).toBe(-1);
   });
 });
 
@@ -324,6 +340,17 @@ describe("electron/power-blocker", () => {
     release1();
     release2(); // idempotent
     expect(blocker.leaseCount).toBe(0);
+
+    // Leases acquired while stopped still activate when resumed.
+    blocker.setEnabled(true);
+    blocker.stop();
+    const releaseWhileStopped = blocker.acquire();
+    expect(blocker.leaseCount).toBe(1);
+    expect(blocker.isActive).toBe(false);
+    blocker.resume();
+    expect(blocker.isActive).toBe(true);
+    releaseWhileStopped();
+    expect(blocker.isActive).toBe(false);
   });
 });
 

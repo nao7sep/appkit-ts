@@ -2,7 +2,7 @@
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createTranslator, type Catalogues } from "../../src/core/index.js";
+import { createTranslator, type Catalogues } from "../../src/i18n/index.js";
 import {
   OperationResult,
   RootErrorBoundary,
@@ -163,6 +163,7 @@ describe("react/WholeNumberInput", () => {
           label="Port"
           value="abc"
           error={true}
+          aria-describedby="port-hint"
           issueId="port-issue"
           onValueChange={onChange}
         />,
@@ -173,7 +174,7 @@ describe("react/WholeNumberInput", () => {
     expect(input.type).toBe("text");
     expect(input.inputMode).toBe("numeric");
     expect(input.value).toBe("abc");
-    expect(input.getAttribute("aria-describedby")).toBe("port-issue");
+    expect(input.getAttribute("aria-describedby")).toBe("port-hint port-issue");
 
     fireEvent.change(input, { target: { value: "８０８０" } });
     expect(onChange).toHaveBeenCalledWith("８０８０");
@@ -182,14 +183,20 @@ describe("react/WholeNumberInput", () => {
       wrapMantine(
         <WholeNumberInput
           label="Port"
+          description="TCP port number"
           value="8080"
           error={false}
+          aria-describedby="port-hint"
           issueId="port-issue"
           onValueChange={onChange}
         />,
       ),
     );
-    expect(input.getAttribute("aria-describedby")).toBeNull();
+    const describedAfter = input.getAttribute("aria-describedby") ?? "";
+    expect(describedAfter).toContain("port-hint");
+    expect(describedAfter).not.toContain("port-issue");
+    // Preserves Mantine's own generated description ID alongside consumer aria-describedby
+    expect(describedAfter.split(/\s+/).length).toBeGreaterThanOrEqual(2);
   });
 });
 

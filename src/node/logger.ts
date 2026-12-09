@@ -10,14 +10,21 @@ import { utcStamp } from "../core/time.js";
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface AppLogger {
-  debug(event: string, message: string, data?: Record<string, unknown>): Promise<void>;
-  info(event: string, message: string, data?: Record<string, unknown>): Promise<void>;
-  warn(event: string, message: string, data?: Record<string, unknown>): Promise<void>;
+  debug(event: string, message: string, data?: Record<string, unknown>, error?: unknown): Promise<void>;
+  info(event: string, message: string, data?: Record<string, unknown>, error?: unknown): Promise<void>;
+  warn(event: string, message: string, data?: Record<string, unknown>, error?: unknown): Promise<void>;
   error(
     event: string,
     message: string,
     error?: unknown,
     data?: Record<string, unknown>,
+  ): Promise<void>;
+  log?(
+    level: LogLevel,
+    event: string,
+    message: string,
+    data?: Record<string, unknown>,
+    error?: unknown,
   ): Promise<void>;
 }
 
@@ -215,17 +222,20 @@ export function createSessionLogger(
       const trimmed = secret.trim();
       if (trimmed.length > 0) secrets.add(trimmed);
     },
-    debug(event, message, data) {
-      return write("debug", event, message, undefined, data);
+    debug(event, message, data, error) {
+      return write("debug", event, message, error, data);
     },
-    info(event, message, data) {
-      return write("info", event, message, undefined, data);
+    info(event, message, data, error) {
+      return write("info", event, message, error, data);
     },
-    warn(event, message, data) {
-      return write("warn", event, message, undefined, data);
+    warn(event, message, data, error) {
+      return write("warn", event, message, error, data);
     },
     error(event, message, error, data) {
       return write("error", event, message, error, data);
+    },
+    log(level, event, message, data, error) {
+      return write(level, event, message, error, data);
     },
     async close(closeOptions: SessionLoggerCloseOptions = {}) {
       const { drain = true } = closeOptions;

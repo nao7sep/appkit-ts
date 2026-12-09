@@ -49,8 +49,13 @@ describe("node/logger", () => {
 
     // Same-second logger claims -2.jsonl
     const logger2 = createSessionLogger({ logsDir, now: fixedNow });
-    await logger2.warn("app.second", "Second instance");
+    await logger2.warn("app.second", "Second instance", { retry: true }, new Error("warn boom"));
     expect(logger2.logFilePath()).toBe(join(logsDir, "20261209-010203-utc-2.jsonl"));
+    await logger2.close();
+    const secondRecord = JSON.parse((await readFile(logger2.logFilePath()!, "utf8")).trim());
+    expect(secondRecord.level).toBe("warn");
+    expect(secondRecord.data).toEqual({ retry: true });
+    expect(secondRecord.error?.message).toBe("warn boom");
 
     // Hostile getter triggers log.serialization_failed valid JSONL line
     const hostile = {

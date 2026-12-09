@@ -1,6 +1,7 @@
 import { Modal, VisuallyHidden } from "@mantine/core";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -168,6 +169,9 @@ export function AppModal({
   const stackId = stackIdRef.current;
 
   const contentRef = useRef<HTMLElement | null>(null);
+  const setContentNode = useCallback((node: HTMLElement | null) => {
+    contentRef.current = node;
+  }, []);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const mountedOpenRef = useRef(false);
@@ -285,9 +289,7 @@ export function AppModal({
     >
       <Modal.Overlay />
       <Modal.Content
-        ref={(node) => {
-          contentRef.current = node;
-        }}
+        ref={setContentNode}
         aria-busy={closeDisabled || undefined}
         style={{
           display: "flex",

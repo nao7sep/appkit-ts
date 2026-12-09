@@ -85,21 +85,13 @@ export function withFileHeader<T extends Record<string, unknown>>(
   if (!parseHeader(tag)) {
     throw new RangeError(`Invalid file header "${tag}".`);
   }
-  const rest: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(document)) {
-    if (key === "format") continue;
-    rest[key] = value;
-  }
+  const { format: _format, ...rest } = document;
   return { format: tag, ...rest } as { readonly format: string } & Omit<T, "format">;
 }
 
 export function withoutFileHeader<T extends Record<string, unknown>>(
   document: T,
 ): Omit<T, "format"> {
-  const rest: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(document)) {
-    if (key === "format") continue;
-    rest[key] = value;
-  }
-  return rest as Omit<T, "format">;
+  const { format: _format, ...rest } = document;
+  return rest;
 }

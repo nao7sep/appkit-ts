@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   access,
   appendFile,
@@ -13,6 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { sanitizeSecrets } from "../core/credentials.js";
 import { utcStamp } from "../core/time.js";
+import { tempPathFor } from "./atomic-file.js";
 import { claimUniqueSessionFile } from "./logger.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
@@ -83,7 +84,7 @@ async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> 
   if (await blobExists(blobsDir, sha256)) return sha256;
 
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-  const tempPath = join(dirname(destination), `${sha256}-${randomUUID()}.tmp`);
+  const tempPath = tempPathFor(destination);
   let handle: FileHandle | null = null;
   let created = false;
   try {
@@ -113,7 +114,7 @@ async function storeBlobFromHandle(
   expectedSha256?: string,
 ): Promise<{ readonly sha256: string; readonly bytes: number; readonly blobExisted: boolean }> {
   await mkdir(blobsDir, { recursive: true, mode: 0o700 });
-  const stagingPath = join(blobsDir, `staging-${randomUUID()}.tmp`);
+  const stagingPath = tempPathFor(join(blobsDir, "staging"));
   let stagingHandle: FileHandle | null = null;
   let created = false;
 

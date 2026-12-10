@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -16,13 +16,19 @@ import {
   chmod,
   mkdir,
   open,
+  readdir,
   readFile,
   rename,
   rm,
   stat,
+  unlink,
   type FileHandle,
 } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+
+const TEMP_TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+export const ATOMIC_TEMP_TOKEN_LENGTH = 16;
 
 const IGNORED_FSYNC_CODES = new Set([
   "EINVAL",
@@ -46,12 +52,113 @@ function toBuffer(data: string | Uint8Array): Buffer {
     : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 }
 
-function makeTempPath(filePath: string): string {
+function randomTempToken(): string {
+  let token = "";
+  for (let i = 0; i < ATOMIC_TEMP_TOKEN_LENGTH; i += 1) {
+    token += TEMP_TOKEN_ALPHABET[randomInt(TEMP_TOKEN_ALPHABET.length)];
+  }
+  return token;
+}
+
+function isLowerAlnumToken(value: string): boolean {
+  if (value.length !== ATOMIC_TEMP_TOKEN_LENGTH) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isLower = code >= 97 && code <= 122;
+    if (!isDigit && !isLower) return false;
+  }
+  return true;
+}
+
+/**
+ * Build a sibling temporary path preserving the target's full filename and ending
+ * in `.tmp`: `<fileName>.<16-char lowercase [a-z0-9]>.tmp`.
+ */
+export function tempPathFor(filePath: string): string {
   const dir = dirname(filePath);
-  const ext = extname(filePath);
-  const stem = basename(filePath, ext);
-  const token = randomBytes(12).toString("base64url");
-  return join(dir, `${stem}-${token}.tmp`);
+  const name = basename(filePath);
+  return join(dir, `${name}.${randomTempToken()}.tmp`);
+}
+
+/**
+ * Return `true` when `fileName` matches the sibling temp naming shape
+ * (`<targetFileName>.<16-char lowercase [a-z0-9]>.tmp`), optionally restricted
+ * to a specific `targetFileName` (compared case-insensitively).
+ */
+export function isTempFileFor(fileName: string, targetFileName?: string): boolean {
+  if (!fileName || !fileName.toLowerCase().endsWith(".tmp")) return false;
+  const body = fileName.slice(0, -4);
+  const suffixLen = ATOMIC_TEMP_TOKEN_LENGTH + 1;
+  if (body.length <= suffixLen) return false;
+
+  const dotIndex = body.length - suffixLen;
+  if (body[dotIndex] !== ".") return false;
+
+  const token = body.slice(dotIndex + 1);
+  if (!isLowerAlnumToken(token)) return false;
+
+  const prefix = body.slice(0, dotIndex);
+  if (targetFileName !== undefined) {
+    return prefix.toLowerCase() === targetFileName.toLowerCase();
+  }
+  return prefix.length > 0;
+}
+
+export interface TempSweepFailure {
+  readonly file: string;
+  readonly error: unknown;
+}
+
+export interface TempSweepResult {
+  readonly removed: readonly string[];
+  readonly failed: readonly TempSweepFailure[];
+}
+
+/**
+ * Best-effort startup sweep removing stranded sibling `.tmp` files in `directory`
+ * created by `writeFileAtomic` / `tempPathFor`. When `targetFileNames` is provided,
+ * only temp files belonging to those target filenames are removed.
+ */
+export async function sweepTempFiles(
+  directory: string,
+  targetFileNames?: readonly string[],
+): Promise<TempSweepResult> {
+  const removed: string[] = [];
+  const failed: TempSweepFailure[] = [];
+
+  if (targetFileNames !== undefined && targetFileNames.length === 0) {
+    return { removed, failed };
+  }
+
+  let names: string[];
+  try {
+    names = await readdir(directory);
+  } catch (error: unknown) {
+    if (isErrnoWithCode(error, "ENOENT")) return { removed, failed };
+    failed.push({ file: directory, error });
+    return { removed, failed };
+  }
+
+  for (const name of names) {
+    const matches =
+      targetFileNames === undefined
+        ? isTempFileFor(name)
+        : targetFileNames.some((target) => isTempFileFor(name, target));
+    if (!matches) continue;
+
+    const fullPath = join(directory, name);
+    try {
+      await unlink(fullPath);
+      removed.push(fullPath);
+    } catch (error: unknown) {
+      if (!isErrnoWithCode(error, "ENOENT")) {
+        failed.push({ file: fullPath, error });
+      }
+    }
+  }
+
+  return { removed, failed };
 }
 
 function isErrnoWithCode(error: unknown, code: string): boolean {
@@ -145,7 +252,7 @@ export async function writeFileAtomic(
       : undefined;
   const targetMode = mode ?? keptMode ?? defaultNewFileMode();
 
-  const tempPath = makeTempPath(filePath);
+  const tempPath = tempPathFor(filePath);
   let handle: FileHandle | null = null;
   let created = false;
   let primaryError: unknown = null;
@@ -223,7 +330,7 @@ export function writeFileAtomicSync(
       : undefined;
   const targetMode = mode ?? keptMode ?? defaultNewFileMode();
 
-  const tempPath = makeTempPath(filePath);
+  const tempPath = tempPathFor(filePath);
   let fd: number | undefined;
   let created = false;
   let primaryError: unknown = null;

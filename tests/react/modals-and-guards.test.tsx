@@ -236,6 +236,30 @@ describe("react/AppModal", () => {
     expect(footer.style.flexWrap).toBe("wrap");
     expect(footer.style.alignItems).toBe("center");
   });
+
+  it("scopes flex-column modal styles to Modal.Content without leaking onto Modal.inner", () => {
+    render(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={() => {}} title="Sizing guard">
+          <p>Visible content</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    const inner = document.querySelector(".mantine-Modal-inner") as HTMLElement;
+    const content = document.querySelector(".mantine-Modal-content") as HTMLElement;
+    expect(inner).toBeTruthy();
+    expect(content).toBeTruthy();
+    // Modal.inner must remain a horizontal centering container so Modal.Content's
+    // `flex: 0 0 var(--modal-size)` sets a definite width for `container-type: inline-size`.
+    expect(inner.style.flexDirection).toBe("");
+    expect(inner.style.maxHeight).toBe("");
+    expect(inner.style.overflow).toBe("");
+    expect(content.style.display).toBe("flex");
+    expect(content.style.flexDirection).toBe("column");
+    expect(content.style.maxHeight).toBe("85vh");
+    expect(content.style.overflow).toBe("hidden");
+  });
 });
 
 describe("react/AboutModal", () => {

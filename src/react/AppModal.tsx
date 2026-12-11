@@ -315,17 +315,24 @@ export function AppModal({
       yOffset="7.5vh"
       zIndex={zIndex}
       padding={0}
+      styles={{
+        // Apply flex-column layout strictly to the `content` slot, never via
+        // `Modal.Content`'s `style` prop: Mantine forwards `Modal.Content`'s
+        // `style` to both `content` and `inner`, turning `.mantine-Modal-inner`
+        // into a centered column container where `container-type: inline-size`
+        // collapses the modal width to 0px.
+        content: {
+          display: "flex",
+          flexDirection: "column",
+          maxHeight: "85vh",
+          overflow: "hidden",
+        },
+      }}
     >
       <Modal.Overlay />
       <Modal.Content
         ref={setContentNode}
         aria-busy={closeDisabled || undefined}
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          maxHeight: "85vh",
-          overflow: "hidden",
-        }}
       >
         <Modal.Header
           style={{

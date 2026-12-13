@@ -38,10 +38,27 @@ function wrapMantine(node: React.ReactNode) {
 }
 
 describe("react/mantineTheme", () => {
-  it("builds theme baseline and WCAG CSS variables resolver", () => {
+  function contrastRatio(a: string, b: string): number {
+    const lum = (hex: string): number => {
+      const clean = hex.replace("#", "");
+      const [r, g, bl] = [0, 2, 4].map((i) => {
+        const c = parseInt(clean.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+    };
+    const la = lum(a);
+    const lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  it("builds high-contrast dark scale and WCAG AA CSS variables resolver", () => {
     const custom = createAppMantineTheme({ primaryColor: "teal" });
     expect(custom.respectReducedMotion).toBe(true);
     expect(custom.primaryColor).toBe("teal");
+    expect(custom.colors?.dark?.[0]).toBe("#f5f5f7");
+    expect(custom.colors?.dark?.[7]).toBe("#161618");
+    expect(contrastRatio(custom.colors!.dark![0]!, custom.colors!.dark![7]!)).toBeGreaterThan(15);
     expect(custom.components?.Badge).toBeDefined();
     expect(custom.components?.Menu).toBeDefined();
     expect(custom.components?.Modal).toBeDefined();
@@ -51,15 +68,37 @@ describe("react/mantineTheme", () => {
     });
     const fakeTheme = {
       colors: {
-        gray: Array(10).fill("#777"),
-        red: Array(10).fill("#d00"),
-        teal: Array(10).fill("#088"),
+        gray: [
+          "#f8f9fa", "#f1f3f5", "#e9ecef", "#dee2e6", "#ced4da",
+          "#adb5bd", "#868e96", "#495057", "#343a40", "#212529",
+        ],
       },
     } as never;
     const resolved = resolver(fakeTheme);
-    expect(resolved.light["--mantine-color-dimmed"]).toBe("#777");
+    expect(resolved.light["--mantine-color-dimmed"]).toBe("#495057");
     expect(resolved.light["--custom-token"]).toBe("#123456");
-    expect(resolved.dark["--mantine-color-error"]).toBe("#d00");
+
+    // Verify key light and dark pairs clear WCAG AA (4.5:1)
+    expect(contrastRatio(resolved.light["--mantine-color-dimmed"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-placeholder"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-error"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", resolved.light["--mantine-color-blue-filled"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", resolved.light["--mantine-color-red-filled"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", resolved.light["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-red-light-color"]!, "#ffe3e3")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-teal-light-color"]!, "#c3fae8")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-yellow-light-color"]!, "#fff3bf")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-orange-light-color"]!, "#ffe8cc")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-green-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+
+    const darkBody = custom.colors!.dark![7]!;
+    const darkSurface = custom.colors!.dark![6]!;
+    expect(contrastRatio(resolved.dark["--mantine-color-dimmed"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.dark["--mantine-color-dimmed"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.dark["--mantine-color-placeholder"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.dark["--mantine-color-error"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.dark["--mantine-color-blue-text"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", resolved.dark["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

@@ -3,7 +3,7 @@ import { BrowserWindow, nativeTheme } from "electron";
 export type ThemePreference = "system" | "light" | "dark";
 
 export const LIGHT_WINDOW_BACKGROUND = "#ffffff" as const;
-export const DARK_WINDOW_BACKGROUND = "#242424" as const;
+export const DARK_WINDOW_BACKGROUND = "#161618" as const;
 
 export function normalizeThemePreference(value: unknown): ThemePreference {
   if (value === "light" || value === "dark" || value === "system") {

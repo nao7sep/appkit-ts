@@ -544,7 +544,6 @@ describe("react/AboutModal", () => {
 
   it("copies email via onCopyEmail or navigator.clipboard, shows temporary Copied feedback, resets on close, and cleans up timers on unmount", async () => {
     const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
     vi.useFakeTimers();
 
     try {
@@ -674,16 +673,17 @@ describe("react/AboutModal", () => {
       fireEvent.click(screen.getByRole("button", { name: "Copy email" }));
       await flushMicrotasks();
       expect(screen.getByRole("button", { name: "Copied!" })).toBeTruthy();
-      clearTimeoutSpy.mockClear();
+      expect(screen.getByRole("status").textContent).toBe("Copied!");
+      const timersBeforeUnmount = vi.getTimerCount();
+      expect(timersBeforeUnmount).toBeGreaterThan(0);
       unmount();
-      expect(clearTimeoutSpy).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBeLessThan(timersBeforeUnmount);
 
       await act(async () => {
         vi.advanceTimersByTime(5000);
       });
     } finally {
       vi.useRealTimers();
-      clearTimeoutSpy.mockRestore();
       if (origClipboard) {
         Object.defineProperty(navigator, "clipboard", origClipboard);
       } else {

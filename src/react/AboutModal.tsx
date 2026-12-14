@@ -1,5 +1,5 @@
-import { Button, Group, Stack, Text, Title } from "@mantine/core";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Group, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorDetail } from "../core/credentials.js";
 import { AppModal } from "./AppModal.js";
 import { OperationResult } from "./OperationResult.js";
@@ -49,6 +49,8 @@ export interface AboutModalLabels {
   readonly copyrightLine?: string;
   /** Optional formatter for link open errors; receives masked error detail and target (`"repo"` or `"profile"`). */
   readonly linkError?: (detail: string, target: AboutLinkTarget) => string;
+  /** Optional formatter for email copy errors; receives masked error detail. */
+  readonly copyError?: (detail: string) => string;
   readonly dismissLabel?: string;
 }
 
@@ -192,9 +194,12 @@ export function AboutModal({
       clearCopyTimer();
       setEmailCopied(false);
       const detail = errorDetail(error);
+      const message = labels.copyError
+        ? labels.copyError(detail)
+        : detail || "Could not copy email";
       setFailures((prev) => ({
         ...prev,
-        copy: detail || "Could not copy email",
+        copy: message,
       }));
     }
   };
@@ -211,6 +216,7 @@ export function AboutModal({
     copyrightLine ??
     labels.copyrightLine ??
     (legalParts.length > 0 ? legalParts.join(" · ") : null);
+  const emailTextId = useId();
   const icon = externalIcon ?? <DefaultExternalLinkIcon />;
   const githubLabel = labels.githubLabel ?? "GitHub";
   const developerLabel = labels.developerLabel ?? "X";
@@ -269,6 +275,7 @@ export function AboutModal({
         {resolvedEmail ? (
           <Group gap="xs" align="center" wrap="wrap">
             <Text
+              id={emailTextId}
               size="sm"
               style={{ userSelect: "text", overflowWrap: "anywhere" }}
             >
@@ -277,10 +284,14 @@ export function AboutModal({
             <Button
               variant="default"
               size="xs"
+              aria-describedby={emailTextId}
               onClick={() => void handleCopyEmail(resolvedEmail)}
             >
               {emailCopied ? emailCopiedLabel : copyEmailLabel}
             </Button>
+            <VisuallyHidden role="status" aria-live="polite">
+              {emailCopied ? emailCopiedLabel : ""}
+            </VisuallyHidden>
           </Group>
         ) : null}
 

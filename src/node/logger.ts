@@ -1,5 +1,5 @@
 import { appendFile, mkdir, open } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   maskCredentials,
   sanitizeSecrets,
@@ -38,19 +38,34 @@ export interface SessionLogger extends AppLogger {
   readonly logsDir: string | null;
   logFilePath(): string | null;
   maskSecret(secret: string): void;
+  getSecrets(): readonly string[];
+  flush(): Promise<void>;
   close(options?: SessionLoggerCloseOptions): Promise<void>;
   abandon(): void;
 }
 
 export interface SessionLoggerOptions {
-  /** Directory holding session JSONL logs, or `null` to write only to stderr. */
-  readonly logsDir: string | null;
+  /** Directory holding session JSONL logs, or `null` to write only to stderr (ignored when `logFile` is set). */
+  readonly logsDir?: string | null;
+  /** Fixed JSONL file path to append to lazily (alternative to `logsDir` + session file claiming). */
+  readonly logFile?: string | null;
   /** Optional session stem (defaults to `utcStamp()`). */
   readonly session?: string;
+  /** When `false`, `debug()` records are skipped. Default: `true`. */
+  readonly debugEnabled?: boolean;
   /** Optional clock override for deterministic tests. */
   readonly now?: () => Date;
   /** Optional stderr writer (defaults to `process.stderr.write`). */
   readonly writeStderr?: (line: string) => void;
+  /** Optional hook receiving each sanitized log record before serialization. */
+  readonly onLog?: (entry: Record<string, unknown>) => void;
+  /** Optional override for masking free-form message strings. */
+  readonly maskMessage?: (message: string, secrets: readonly string[]) => string;
+  /** Optional override for sanitizing structured `data` objects before serialization. */
+  readonly sanitizeData?: (
+    data: Record<string, unknown>,
+    secrets: readonly string[],
+  ) => unknown;
 }
 
 /**
@@ -98,11 +113,18 @@ export function createSessionLogger(
 ): SessionLogger {
   const now = options.now ?? (() => new Date());
   const session = options.session ?? utcStamp(now());
-  const logsDir = options.logsDir;
+  const fixedLogFile = options.logFile ?? null;
+  const logsDir = fixedLogFile !== null ? dirname(fixedLogFile) : (options.logsDir ?? null);
+  const hasFileSink = fixedLogFile !== null || logsDir !== null;
+  const debugEnabled = options.debugEnabled ?? true;
   const writeStderr = options.writeStderr ?? defaultWriteStderr;
+  const onLog = options.onLog;
+  const maskMessage = options.maskMessage ?? maskCredentials;
+  const sanitizeData = options.sanitizeData ?? sanitizeSecrets;
 
   const secrets = new Set<string>();
   let resolvedFilePath: string | null = null;
+  let fixedFilePrepared = false;
   let warnedWriteFailure = false;
   let closed = false;
   let abandoned = false;
@@ -121,7 +143,7 @@ export function createSessionLogger(
   ): string {
     const extraSecrets = activeSecrets();
     const time = now().toISOString();
-    const safeMessage = maskCredentials(message, extraSecrets);
+    const safeMessage = maskMessage(message, extraSecrets);
 
     try {
       const envelope: Record<string, unknown> = {
@@ -134,45 +156,55 @@ export function createSessionLogger(
         envelope.error = sanitizeSecrets(serializeError(error), extraSecrets);
       }
       if (data !== undefined) {
-        envelope.data = sanitizeSecrets(data, extraSecrets);
+        envelope.data = sanitizeData(data, extraSecrets);
       }
-      return JSON.stringify(envelope);
+      const line = JSON.stringify(envelope);
+      onLog?.(envelope);
+      return line;
     } catch (serializationError: unknown) {
       const reason =
         serializationError instanceof Error
-          ? maskCredentials(serializationError.message, extraSecrets)
-          : maskCredentials(String(serializationError), extraSecrets);
-      return JSON.stringify({
+          ? maskMessage(serializationError.message, extraSecrets)
+          : maskMessage(String(serializationError), extraSecrets);
+      const fallback: Record<string, unknown> = {
         time,
         level: "warn",
         event: "log.serialization_failed",
         message: "Log event data could not be serialized.",
         originalEvent: event,
         reason,
-      });
+      };
+      onLog?.(fallback);
+      return JSON.stringify(fallback);
     }
   }
 
   function enqueue(line: string): Promise<void> {
     if (abandoned) return Promise.resolve();
 
-    if (closed || logsDir === null) {
+    if (closed || !hasFileSink) {
       writeStderr(line);
       return Promise.resolve();
     }
 
     const next = writeTail.then(async () => {
       if (abandoned) return;
-      if (logsDir === null) {
+      if (!hasFileSink) {
         writeStderr(line);
         return;
       }
 
       try {
-        if (resolvedFilePath === null) {
+        if (fixedLogFile !== null) {
+          if (!fixedFilePrepared) {
+            await mkdir(dirname(fixedLogFile), { recursive: true, mode: 0o700 });
+            resolvedFilePath = fixedLogFile;
+            fixedFilePrepared = true;
+          }
+        } else if (resolvedFilePath === null && logsDir !== null) {
           resolvedFilePath = await claimUniqueSessionFile(logsDir, session);
         }
-        await appendFile(resolvedFilePath, `${line}\n`, {
+        await appendFile(resolvedFilePath!, `${line}\n`, {
           encoding: "utf8",
           mode: 0o600,
         });
@@ -181,8 +213,8 @@ export function createSessionLogger(
           warnedWriteFailure = true;
           const reason =
             writeError instanceof Error
-              ? maskCredentials(writeError.message, activeSecrets())
-              : maskCredentials(String(writeError), activeSecrets());
+              ? maskMessage(writeError.message, activeSecrets())
+              : maskMessage(String(writeError), activeSecrets());
           writeStderr(
             JSON.stringify({
               time: now().toISOString(),
@@ -208,6 +240,9 @@ export function createSessionLogger(
     error?: unknown,
     data?: Record<string, unknown>,
   ): Promise<void> {
+    if (level === "debug" && !debugEnabled) {
+      return Promise.resolve();
+    }
     const line = serializeRecord(level, event, message, error, data);
     return enqueue(line);
   }
@@ -221,6 +256,12 @@ export function createSessionLogger(
     maskSecret(secret: string) {
       const trimmed = secret.trim();
       if (trimmed.length > 0) secrets.add(trimmed);
+    },
+    getSecrets() {
+      return [...secrets];
+    },
+    flush() {
+      return writeTail;
     },
     debug(event, message, data, error) {
       return write("debug", event, message, error, data);

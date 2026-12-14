@@ -10,6 +10,9 @@
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
+  "bin": {
+    "appkit-fetch-ffmpeg": "./dist/node/ffmpeg-bundle-cli.js"
+  },
   "packageManager": "npm@12.2.2",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
@@ -54,7 +57,7 @@
   ],
   "scripts": {
     "prepare": "npm run build",
-    "build": "tsc -b",
+    "build": "tsc -b && node -e \"if(process.platform!=='win32')require('node:fs').chmodSync('dist/node/ffmpeg-bundle-cli.js',0o755)\"",
     "clean": "rm -rf dist *.tsbuildinfo tsconfig.*.tsbuildinfo",
     "typecheck": "tsc -b && tsc --noEmit -p tsconfig.test.json",
     "test": "npm run typecheck && vitest run",

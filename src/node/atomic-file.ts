@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   chmodSync,
   closeSync,
@@ -36,6 +37,10 @@ const IGNORED_FSYNC_CODES = new Set([
   "EOPNOTSUPP",
   "ENOSYS",
 ]);
+
+const WINDOWS_TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const WINDOWS_RENAME_MAX_ATTEMPTS = 5;
+const WINDOWS_RENAME_BASE_DELAY_MS = 20;
 
 export interface AtomicWriteOptions {
   /** Explicit POSIX file mode (e.g. `0o600`). Preserves existing mode when omitted. */
@@ -193,6 +198,64 @@ function flushFdSync(fd: number): void {
   }
 }
 
+function isTransientWindowsRenameError(error: unknown, platform = process.platform): boolean {
+  if (platform !== "win32") return false;
+  const code =
+    typeof error === "object" && error !== null
+      ? (error as NodeJS.ErrnoException).code
+      : undefined;
+  return code !== undefined && WINDOWS_TRANSIENT_RENAME_CODES.has(code);
+}
+
+/**
+ * Rename `fromPath` to `toPath`, retrying transient Windows NTFS lock errors
+ * (`EPERM`, `EBUSY`, `EACCES`) caused by antivirus/indexer scans. On POSIX,
+ * performs a single `rename()` call.
+ */
+export async function renameWithRetry(
+  fromPath: string,
+  toPath: string,
+  options?: { readonly platform?: NodeJS.Platform; readonly renameImpl?: typeof rename },
+): Promise<void> {
+  const platform = options?.platform ?? process.platform;
+  const doRename = options?.renameImpl ?? rename;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await doRename(fromPath, toPath);
+      return;
+    } catch (error: unknown) {
+      if (attempt + 1 >= WINDOWS_RENAME_MAX_ATTEMPTS || !isTransientWindowsRenameError(error, platform)) {
+        throw error;
+      }
+      await delay(WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt);
+    }
+  }
+}
+
+/**
+ * Synchronous counterpart to `renameWithRetry`.
+ */
+export function renameWithRetrySync(
+  fromPath: string,
+  toPath: string,
+  options?: { readonly platform?: NodeJS.Platform; readonly renameImpl?: typeof renameSync },
+): void {
+  const platform = options?.platform ?? process.platform;
+  const doRename = options?.renameImpl ?? renameSync;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      doRename(fromPath, toPath);
+      return;
+    } catch (error: unknown) {
+      if (attempt + 1 >= WINDOWS_RENAME_MAX_ATTEMPTS || !isTransientWindowsRenameError(error, platform)) {
+        throw error;
+      }
+      const waitMs = WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    }
+  }
+}
+
 function defaultNewFileMode(): number {
   // Zero-argument process.umask() reads without mutating and works in worker_threads.
   return 0o666 & ~process.umask();
@@ -267,7 +330,7 @@ export async function writeFileAtomic(
     await flushHandle(handle);
     await handle.close();
     handle = null;
-    await rename(tempPath, filePath);
+    await renameWithRetry(tempPath, filePath);
     return true;
   } catch (error: unknown) {
     primaryError = error;
@@ -345,7 +408,7 @@ export function writeFileAtomicSync(
     flushFdSync(fd);
     closeSync(fd);
     fd = undefined;
-    renameSync(tempPath, filePath);
+    renameWithRetrySync(tempPath, filePath);
     return true;
   } catch (error: unknown) {
     primaryError = error;

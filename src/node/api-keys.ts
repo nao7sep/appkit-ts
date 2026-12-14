@@ -1,5 +1,5 @@
 import { chmodSync, statSync } from "node:fs";
-import { chmod, open, stat } from "node:fs/promises";
+import { chmod, open, stat, type FileHandle } from "node:fs/promises";
 import {
   checkFileHeader,
   formatHeader,
@@ -68,6 +68,32 @@ export function maskApiKeyPreview(key: string): string {
   const trimmed = key.trim();
   if (trimmed.length <= 8) return "••••••••";
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
+
+/**
+ * Tighten an already-open secret file handle's permissions to owner-only
+ * (`0o600`) on POSIX without path TOCTOU races. Returns a warning string if
+ * permissions could not be tightened, or `null` when already restricted or
+ * successfully tightened.
+ */
+export async function tightenOpenFilePermissions(
+  handle: FileHandle,
+  label = "API keys file",
+): Promise<string | null> {
+  if (process.platform === "win32") return null;
+  try {
+    const info = await handle.stat();
+    if ((info.mode & 0o077) === 0) return null;
+    await handle.chmod(0o600);
+    const verified = await handle.stat();
+    if ((verified.mode & 0o077) !== 0) {
+      return `The file system did not restrict the ${label} to owner-only (0o600).`;
+    }
+    return null;
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return `Could not restrict ${label} permissions: ${reason}`;
+  }
 }
 
 /**
@@ -218,20 +244,9 @@ export async function readApiKeysFile(
       };
     }
 
-    let permissionWarning: string | null = null;
-    if (looseMode) {
-      try {
-        await handle.chmod(0o600);
-        const verified = await handle.stat();
-        if ((verified.mode & 0o077) !== 0) {
-          permissionWarning =
-            "The file system did not restrict the API keys file to owner-only (0o600).";
-        }
-      } catch (error: unknown) {
-        const reason = error instanceof Error ? error.message : String(error);
-        permissionWarning = `Could not restrict API keys file permissions: ${reason}`;
-      }
-    }
+    const permissionWarning = looseMode
+      ? await tightenOpenFilePermissions(handle, "API keys file")
+      : null;
 
     return {
       status: "ok",

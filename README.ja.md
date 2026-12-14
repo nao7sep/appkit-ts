@@ -21,7 +21,7 @@ FFmpeg を利用するアプリ向けに、`appkit-ts/node` はビルド時に S
 
 ## 隣接チェックアウトからの利用（`file:../appkit-ts`）
 
-Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` が必要です。利用側リポジトリの `package.json` に `"appkit-ts": "file:../appkit-ts"` を記述します。`appkit-ts` 側で `npm install` を実行すると `prepare`（`npm run build`）が走り `dist/` が生成されます。`appkit-ts` を更新した後は `appkit-ts` 内で `npm run build` を再実行してください。
+Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` が必要です。利用側リポジトリの `package.json` に `"appkit-ts": "file:../appkit-ts"` を記述します。`appkit-ts` 側で `npm install` を実行すると `prepare`（`npm run build`）が走り `dist/` が生成されます。`appkit-ts` を更新した後は `appkit-ts` 内で `npm run build` を再実行（または再インストール）してください。
 
 `npm` は `file:` 依存関係をシンボリックリンクで参照し、`appkit-ts` 自身もテスト用に React・Mantine・`i18next`・`electron` を `devDependencies` に持っているため、利用側では次のように設定します。
 

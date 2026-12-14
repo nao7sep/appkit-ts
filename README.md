@@ -75,7 +75,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Links
 
-- **Repository:** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
+- **GitHub:** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
 - **Developer:** Yoshinao Inoguchi
 - **Email:** [yoshinao@inoguchi.com](mailto:yoshinao@inoguchi.com)
 - **X:** [@nao7sep](https://x.com/nao7sep)

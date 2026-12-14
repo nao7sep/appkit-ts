@@ -106,7 +106,7 @@ jobs:
           fail_on_unmatched_files: true
           name: appkit-ts ${{ github.ref_name }}
           body: |
-            Source-only release of **appkit-ts ${{ github.ref_name }}** ([README](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md) · [日本語](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.ja.md)).
+            Source-only release of **appkit-ts ${{ github.ref_name }}** ([English](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md), [日本語](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.ja.md)).
 
             The attached `.tgz` tarball is the `npm pack` distributable for inspecting the packaged files (`dist/`, `CHANGELOG.md`, `LICENSE`, `README.md`, `README.ja.md`, and `package.json`).
           files: release-assets/*.tgz

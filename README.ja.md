@@ -4,16 +4,16 @@
 
 コア処理・多言語化・文字数カウント・React / Mantine・Node.js・Electron を実行環境ごとに厳密分離して提供する共通 TypeScript 基盤ライブラリーです。
 
-> **内部共通基盤（準プロダクト）：** このリポジトリは、汎用的なサードパーティー向けフレームワークではなく、開発者自身のアプリケーションの透明性と再現可能なソースビルドのために公開しています。npm レジストリーへは公開しておらず、バージョン間の後方互換性保証や外部向けロードマップはありません。
+> **内部共通基盤（準プロダクト）：** このリポジトリは、汎用的なサードパーティー向けフレームワークではなく、開発者自身のアプリケーションの透明性と再現可能なソースビルドのために公開しています。npm レジストリへは公開しておらず、バージョン間の後方互換性保証や外部向けロードマップはありません。
 
 ## サブパスエクスポート
 
 | インポートパス | 実行環境 | 任意ピア依存関係 | 主な内容 |
 | --- | --- | --- | --- |
-| `appkit-ts/core` | 任意の JS ランタイム（DOM・Node・Electron・外部依存なし） | なし | ファイルヘッダー（`<owner>/<kind>@<version>`）、Unicode テキスト整形・書記素単位の省略、`ai-models@1` カタログ解決、認証情報マスクとエラー直列化、UTC／タイムゾーンユーティリティー、複合ナビゲーション・ズーム／ショートカット補助 |
-| `appkit-ts/i18n` | 任意の JS ランタイム（DOM・Node・Electron なし） | `i18next` | 10 言語レジストリー、`flattenCatalogue`、`Message`／`Identifier` ビルダー、独立した `i18next`＋`Intl` 翻訳器（`parts()`／`segments()` 対応） |
+| `appkit-ts/core` | 任意の JS ランタイム（DOM・Node・Electron・外部依存なし） | なし | ファイルヘッダー（`<owner>/<kind>@<version>`）、Unicode テキスト整形・書記素単位の省略、`ai-models@1` カタログ解決、認証情報マスクとエラー直列化、UTC／タイムゾーンユーティリティ、複合ナビゲーション・ズーム／ショートカット補助 |
+| `appkit-ts/i18n` | 任意の JS ランタイム（DOM・Node・Electron なし） | `i18next` | 10 言語レジストリ、`flattenCatalogue`、`Message`／`Identifier` ビルダー、独立した `i18next`＋`Intl` 翻訳器（`parts()`／`segments()` 対応） |
 | `appkit-ts/counts` | 任意の JS ランタイム（DOM・Node・Electron なし） | `twitter-text` | 単語数・文字数カウント（分かち書きのない言語での `"unclear"` 判定を含む）と X・Bluesky・Threads の投稿長カウント |
-| `appkit-ts/react` | ブラウザー／レンダラー | `react`, `react-dom`, `@mantine/core`, `@mantine/hooks` | Mantine テーマ基準・CSS 変数リゾルバー、`AppModal`、`AboutModal`、IME 変換ガード、`OperationResult`、`RootErrorBoundary`、`ShortPath`、`WholeNumberInput`、外部ドロップガード、`rich()` レンダラー |
+| `appkit-ts/react` | ブラウザ／レンダラー | `react`, `react-dom`, `@mantine/core`, `@mantine/hooks` | Mantine テーマ基準・CSS 変数リゾルバー、`AppModal`、`AboutModal`、IME 変換ガード、`OperationResult`、`RootErrorBoundary`、`ShortPath`、`WholeNumberInput`、外部ドロップガード、`rich()` レンダラー |
 | `appkit-ts/node` | Node.js（組み込みモジュールのみ、Electron なし） | なし | ストレージルート解決と `0o700` 保護、リトライ対応アトミック書き込み（`writeFileAtomic`、`renameWithRetry`、一時ファイル掃除）、純 GPLv3 FFmpeg／ffprobe バンドラーと `appkit-fetch-ffmpeg` CLI、JSONL セッションロガー、内容アドレス指定バックアップストア、難読化 `api-keys.json` コーデック／ストア |
 | `appkit-ts/electron` | Electron メインプロセス | `electron` | ウインドウ位置・サイズ復元、中断可能なネイティブメッセージダイアログ、多言語アプリメニュービルダー、ネイティブテーマ・ウインドウ背景同期、フレームワーク格納先と単一インスタンス起動、参照カウント式スリープ防止、安全な外部 URL・ログフォルダー起動ヘルパー |
 
@@ -69,13 +69,13 @@ npm test
 
 変更履歴は [CHANGELOG.md](CHANGELOG.md)（英語）をご覧ください。
 
-## License
+## ライセンス
 
 [MIT License](LICENSE) © 2026 Yoshinao Inoguchi
 
-## Links
+## リンク
 
-- **Repository:** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
-- **Developer:** Yoshinao Inoguchi
-- **Email:** [yoshinao@inoguchi.com](mailto:yoshinao@inoguchi.com)
-- **X:** [@nao7sep](https://x.com/nao7sep)
+- **GitHub：** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
+- **開発者：** Yoshinao Inoguchi
+- **メール：** [yoshinao@inoguchi.com](mailto:yoshinao@inoguchi.com)
+- **X：** [@nao7sep](https://x.com/nao7sep)

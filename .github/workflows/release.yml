@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, test, and draft release
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install packageManager
+        shell: bash
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
+
+      - name: Verify tag matches package.json version
+        shell: bash
+        run: |
+          pkg_version="$(node -p "require('./package.json').version")"
+          expected_tag="v${pkg_version}"
+          if [ "${GITHUB_REF_NAME}" != "${expected_tag}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${pkg_version} (expected ${expected_tag})." >&2
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck and test
+        run: npm test
+
+      - name: Pack distributable
+        id: pack
+        shell: bash
+        run: |
+          tarball="$(npm pack --silent | tail -n 1)"
+          if [ ! -f "$tarball" ]; then
+            echo "Expected packed tarball not found: ${tarball}" >&2
+            exit 1
+          fi
+          echo "tarball=${tarball}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          draft: true
+          prerelease: false
+          fail_on_unmatched_files: true
+          name: appkit-ts ${{ github.ref_name }}
+          body: |
+            Source-only release of **appkit-ts ${{ github.ref_name }}**.
+
+            The attached `.tgz` tarball is the `npm pack` distributable for inspecting the packaged files (`dist/`, `CHANGELOG.md`, `LICENSE`, `README.md`, and `package.json`).
+          files: ${{ steps.pack.outputs.tarball }}

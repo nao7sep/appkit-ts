@@ -186,12 +186,12 @@ describe("react/RootErrorBoundary", () => {
 
 describe("react/ShortPath", () => {
   it("splits POSIX and Windows paths preserving final segment and full accessible text", () => {
-    expect(splitPath("/Users/nao7sep/code/appkit-ts/README.md")).toEqual({
-      head: "/Users/nao7sep/code/appkit-ts/",
+    expect(splitPath("/Users/demo/projects/appkit-ts/README.md")).toEqual({
+      head: "/Users/demo/projects/appkit-ts/",
       tail: "README.md",
     });
-    expect(splitPath("C:\\Users\\demo\\file.txt")).toEqual({
-      head: "C:\\Users\\demo\\",
+    expect(splitPath("C:\\Projects\\demo\\file.txt")).toEqual({
+      head: "C:\\Projects\\demo\\",
       tail: "file.txt",
     });
     expect(splitPath("/Users/demo/folder/")).toEqual({

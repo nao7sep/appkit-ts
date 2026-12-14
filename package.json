@@ -1,7 +1,15 @@
 {
   "name": "appkit-ts",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Shared TypeScript foundation with strict runtime-isolated subpath exports for core, i18n, counts, React/Mantine, Node.js, and Electron.",
+  "homepage": "https://github.com/nao7sep/appkit-ts#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nao7sep/appkit-ts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nao7sep/appkit-ts/issues"
+  },
   "author": {
     "name": "Yoshinao Inoguchi",
     "email": "yoshinao@inoguchi.com",
@@ -52,6 +60,7 @@
   },
   "files": [
     "dist",
+    "CHANGELOG.md",
     "LICENSE",
     "README.md"
   ],

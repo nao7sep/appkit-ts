@@ -1,5 +1,7 @@
 # appkit-ts
 
+[日本語](README.ja.md)
+
 Shared TypeScript foundation with strict runtime-isolated subpath exports for core, i18n, counts, React/Mantine, Node.js, and Electron.
 
 > **Internal shared foundation (quasi-product):** This repository is published openly for transparency and reproducible source builds of the developer's own applications rather than as a general-purpose third-party framework. It is not published to the npm registry, carries no backwards-compatibility promise across versions, and has no external feature roadmap.

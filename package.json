@@ -17,6 +17,14 @@
     "url": "https://github.com/nao7sep"
   },
   "license": "MIT",
+  "keywords": [
+    "typescript",
+    "react",
+    "mantine",
+    "electron",
+    "nodejs",
+    "i18n"
+  ],
   "type": "module",
   "sideEffects": false,
   "bin": {
@@ -63,7 +71,8 @@
     "dist",
     "CHANGELOG.md",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "README.ja.md"
   ],
   "scripts": {
     "prepare": "npm run build",

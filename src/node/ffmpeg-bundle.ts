@@ -560,10 +560,8 @@ export async function ensureBundledFfmpeg(
     "PINNED",
     "PINNED-FFMPEG",
   ]);
-  await sweepTempFiles(
-    cacheDir,
-    sortedTools.map((tool) => `${manifest[platformKey][tool].sha256}.zip`),
-  );
+  // Do not sweep cacheDir on startup: cacheDir is shared across concurrent builds,
+  // and each run already removes its own archive staging file in finally.
 
   const hostMatches = `${process.platform}-${process.arch}` === platformKey;
   const verifyFn =

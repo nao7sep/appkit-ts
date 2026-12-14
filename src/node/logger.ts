@@ -58,8 +58,8 @@ export interface SessionLoggerOptions {
   readonly now?: () => Date;
   /** Optional stderr writer (defaults to `process.stderr.write`). */
   readonly writeStderr?: (line: string) => void;
-  /** Optional hook receiving each sanitized log record after serialization (sync/async errors are ignored). */
-  readonly onLog?: (entry: Record<string, unknown>) => void | Promise<void>;
+  /** Optional hook receiving each sanitized log record after serialization (return value and sync/async errors are ignored). */
+  readonly onLog?: (entry: Record<string, unknown>) => unknown;
   /** Optional override for masking free-form message strings. */
   readonly maskMessage?: (message: string, secrets: readonly string[]) => string;
   /** Optional override for sanitizing structured `data` objects before serialization. */

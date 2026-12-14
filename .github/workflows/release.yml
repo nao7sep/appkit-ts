@@ -88,12 +88,12 @@ jobs:
           set -euo pipefail
           err_file="$(mktemp)"
           trap 'rm -f "$err_file"' EXIT
-          if is_draft="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>"$err_file")"; then
+          if is_draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .draft 2>"$err_file")"; then
             if [ "$is_draft" != "true" ]; then
-              echo "Release ${GITHUB_REF_NAME} is already published (isDraft=${is_draft}); refusing to overwrite." >&2
+              echo "Release ${GITHUB_REF_NAME} is already published (draft=${is_draft}); refusing to overwrite." >&2
               exit 1
             fi
-          elif ! grep -qiE "release not found|HTTP 404" "$err_file"; then
+          elif ! grep -q "HTTP 404" "$err_file"; then
             cat "$err_file" >&2
             exit 1
           fi

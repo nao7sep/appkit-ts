@@ -1,11 +1,11 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.core.json" },
-    { "path": "./tsconfig.i18n.json" },
-    { "path": "./tsconfig.counts.json" },
-    { "path": "./tsconfig.react.json" },
-    { "path": "./tsconfig.node.json" },
-    { "path": "./tsconfig.electron.json" }
+    { "path": "./src/core" },
+    { "path": "./src/i18n" },
+    { "path": "./src/counts" },
+    { "path": "./src/react" },
+    { "path": "./src/node" },
+    { "path": "./src/electron" }
   ]
 }

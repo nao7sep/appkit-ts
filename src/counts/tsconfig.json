@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../dist/counts",
+    "tsBuildInfoFile": "../../node_modules/.cache/ts/counts.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["./**/*.ts"]
+}

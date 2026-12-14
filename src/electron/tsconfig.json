@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../dist/electron",
+    "tsBuildInfoFile": "../../node_modules/.cache/ts/electron.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts"],
+  "references": [
+    { "path": "../core" },
+    { "path": "../node" }
+  ]
+}

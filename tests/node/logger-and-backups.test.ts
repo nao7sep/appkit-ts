@@ -3,6 +3,25 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { tightenPermissionsMock } = vi.hoisted(() => ({
+  tightenPermissionsMock: vi.fn<
+    (...args: Parameters<typeof import("../../src/node/api-keys.js").tightenOpenFilePermissions>) =>
+      Promise<string | null>
+  >(),
+}));
+
+vi.mock("../../src/node/api-keys.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/node/api-keys.js")>();
+  tightenPermissionsMock.mockImplementation((...args) =>
+    actual.tightenOpenFilePermissions(...args),
+  );
+  return {
+    ...actual,
+    tightenOpenFilePermissions: tightenPermissionsMock,
+  };
+});
+
 import {
   ChangedFileError,
   createBackupStore,
@@ -119,6 +138,104 @@ describe("node/logger", () => {
     expect(logger.logFilePath()).not.toBeNull();
     const diskContent = await readFile(logger.logFilePath()!, "utf8");
     expect(JSON.parse(diskContent.trim()).event).toBe("app.recovered");
+  });
+
+  it("isolates throwing maskMessage, async rejecting onLog, and skips onLog after abandon()", async () => {
+    const stderrLines: string[] = [];
+    const seenEvents: string[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const logger = createSessionLogger({
+        logsDir: null,
+        writeStderr: (line) => stderrLines.push(line),
+        maskMessage: () => {
+          throw new Error("mask failed with Bearer secret_mask_token");
+        },
+        onLog: async (entry) => {
+          seenEvents.push(String(entry.event));
+          await Promise.resolve();
+          throw new Error("async hook failure");
+        },
+      });
+
+      // None of info/warn/error may throw synchronously when maskMessage throws.
+      await expect(logger.info("app.one", "msg one")).resolves.toBeUndefined();
+      await expect(logger.warn("app.two", "msg two")).resolves.toBeUndefined();
+      await expect(logger.error("app.three", "msg three", new Error("err"))).resolves.toBeUndefined();
+
+      // Let async onLog rejections settle and confirm none escape as unhandledRejection.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+      expect(seenEvents).toEqual([
+        "log.serialization_failed",
+        "log.serialization_failed",
+        "log.serialization_failed",
+      ]);
+      expect(stderrLines).toHaveLength(3);
+      for (const raw of stderrLines) {
+        const parsed = JSON.parse(raw);
+        expect(parsed.event).toBe("log.serialization_failed");
+        expect(parsed.reason).not.toContain("secret_mask_token");
+        expect(parsed.reason).toContain("[REDACTED]");
+      }
+
+      logger.abandon();
+      await logger.info("app.after_abandon", "should not notify or write");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(seenEvents).toHaveLength(3);
+      expect(stderrLines).toHaveLength(3);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("reports tightenOpenFilePermissions warning once and falls back to stderr without writing to unsecured logFile", async () => {
+    const root = await makeTempDir();
+    const logFile = join(root, "unsecured.jsonl");
+    await writeFile(logFile, "existing-unsecured-entry\n", { encoding: "utf8", mode: 0o644 });
+
+    const actualApiKeys = await vi.importActual<typeof import("../../src/node/api-keys.js")>(
+      "../../src/node/api-keys.js",
+    );
+    tightenPermissionsMock.mockResolvedValue(
+      "The file system did not restrict the log file to owner-only (0o600).",
+    );
+
+    const stderrLines: string[] = [];
+    try {
+      const logger = createSessionLogger({
+        logFile,
+        writeStderr: (line) => stderrLines.push(line),
+      });
+
+      await logger.info("app.first", "first record");
+      await logger.warn("app.second", "second record");
+      await logger.close();
+
+      expect(tightenPermissionsMock).toHaveBeenCalledTimes(2);
+      const parsedStderr = stderrLines.map((line) => JSON.parse(line));
+      const warnings = parsedStderr.filter((entry) => entry.event === "log.write_failed");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.reason).toContain("0o600");
+      expect(parsedStderr.map((entry) => entry.event)).toEqual([
+        "log.write_failed",
+        "app.first",
+        "app.second",
+      ]);
+
+      // Nothing was appended to the unsecured file on disk.
+      expect(await readFile(logFile, "utf8")).toBe("existing-unsecured-entry\n");
+    } finally {
+      tightenPermissionsMock.mockImplementation((...args) =>
+        actualApiKeys.tightenOpenFilePermissions(...args),
+      );
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -126,7 +126,9 @@ describe("ffmpeg-bundle", () => {
   it("pins pure-GPLv3 FFmpeg 9.1 for darwin-arm64 and win32-x64", () => {
     expect(FFMPEG_BUNDLE_VERSION).toBe("9.1");
     expect(FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg.license).toBe("GPL-3.0-or-later");
+    expect(FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg.binarySha256).toMatch(/^[a-f0-9]{64}$/);
     expect(FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe.license).toBe("GPL-3.0-or-later");
+    expect(FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe.binarySha256).toMatch(/^[a-f0-9]{64}$/);
     expect(FFMPEG_BUNDLE_MANIFEST["win32-x64"].ffmpeg.url).toContain("essentials_build.zip");
     expect(bundledBinaryFileName("ffmpeg", "darwin-arm64", "tauri-sidecar")).toBe(
       "ffmpeg-aarch64-apple-darwin",
@@ -178,6 +180,9 @@ describe("ffmpeg-bundle", () => {
     expect(extractZipEntryBySuffix(zip, "bin/ffmpeg.exe").toString("utf8")).toBe("good-win");
     expect(() => extractZipEntryBySuffix(zip, "ffmpeg")).toThrow(/does not contain/);
     expect(() => extractZipEntryBySuffix(Buffer.from("tiny"), "ffmpeg")).toThrow(/Invalid ZIP/);
+
+    const emptyZip = buildTestZip([{ name: "empty.bin", content: Buffer.alloc(0), method: 8 }]);
+    expect(extractZipEntryBySuffix(emptyZip, "empty.bin").byteLength).toBe(0);
   });
 
   it("refuses HTTP downgrades and enforces pinned archive size during download", async () => {
@@ -209,6 +214,7 @@ describe("ffmpeg-bundle", () => {
           ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
           url: "https://example.test/ffmpeg.zip",
           sha256: sha256Hex(zip),
+          binarySha256: sha256Hex(payload),
           bytes: zip.byteLength,
         },
         ffprobe: FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
@@ -257,12 +263,14 @@ describe("ffmpeg-bundle", () => {
           ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
           url: "https://example.test/ffmpeg.zip",
           sha256: sha256Hex(ffmpegZip),
+          binarySha256: sha256Hex(ffmpegPayload),
           bytes: ffmpegZip.byteLength,
         },
         ffprobe: {
           ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
           url: "https://example.test/ffprobe.zip",
           sha256: sha256Hex(ffprobeZip),
+          binarySha256: sha256Hex(ffprobePayload),
           bytes: ffprobeZip.byteLength,
         },
       },
@@ -331,12 +339,225 @@ describe("ffmpeg-bundle", () => {
     expect(fetchCount).toBe(2);
     expect((await readFile(first.paths.ffmpeg!)).equals(ffmpegPayload)).toBe(true);
 
-    // Runtime resolver finds the bundled binary deterministically.
+    // Tampered binary + matching tampered PINNED is still rejected because binarySha256
+    // is anchored in the trusted manifest, not read from PINNED.
+    const evilBytes = fakeMachOArm64("evil-replaced-binary");
+    await writeFile(first.paths.ffmpeg!, evilBytes, { mode: 0o755 });
+    const markerPath = join(destDir, "PINNED");
+    const markerBefore = await readFile(markerPath, "utf8");
+    const tamperedMarker = markerBefore.replace(
+      `binary.ffmpeg=${sha256Hex(ffmpegPayload)}`,
+      `binary.ffmpeg=${sha256Hex(evilBytes)}`,
+    );
+    await writeFile(markerPath, tamperedMarker, "utf8");
+
+    let reVerifiedEvilCheck = false;
+    const restoredFromTamperedPinned = await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg", "ffprobe"],
+      manifest: testManifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {
+        reVerifiedEvilCheck = true;
+      },
+    });
+    expect(restoredFromTamperedPinned.cached).toBe(false);
+    expect(reVerifiedEvilCheck).toBe(true);
+    expect((await readFile(first.paths.ffmpeg!)).equals(ffmpegPayload)).toBe(true);
+
+    // Runtime resolver finds the bundled binary deterministically and ignores directories.
+    const dirCollision = join(root, "dir-collision");
+    await mkdir(join(dirCollision, "ffmpeg"), { recursive: true });
     const resolved = resolveBundledFfmpegBinary("ffmpeg", {
-      searchDirs: standardBundledFfmpegSearchDirs({ appRoot: root }),
+      searchDirs: [dirCollision, ...standardBundledFfmpegSearchDirs({ appRoot: root })],
       platform: "darwin",
     });
     expect(resolved).toBe(join(destDir, "ffmpeg"));
+  });
+
+  it("requires verified cache archive and host probe when binarySha256 is not pinned", async () => {
+    const root = await makeTempDir();
+    const destDir = join(root, "vendor", "ffmpeg");
+    const cacheDir = join(root, "cache");
+    const ffmpegPayload = fakeMachOArm64("unpinned-ffmpeg-9.1");
+    const ffmpegZip = buildTestZip([{ name: "ffmpeg", content: ffmpegPayload }]);
+    const unpinnedManifest = {
+      "darwin-arm64": {
+        ffmpeg: {
+          ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
+          url: "https://example.test/unpinned-ffmpeg.zip",
+          sha256: sha256Hex(ffmpegZip),
+          binarySha256: undefined,
+          bytes: ffmpegZip.byteLength,
+        },
+        ffprobe: FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
+      },
+      "win32-x64": FFMPEG_BUNDLE_MANIFEST["win32-x64"],
+    };
+
+    let fetchCount = 0;
+    const fakeFetch: typeof fetch = async () => {
+      fetchCount += 1;
+      return new Response(new Uint8Array(ffmpegZip), { status: 200 });
+    };
+
+    let verifyCalls = 0;
+    await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest: unpinnedManifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {
+        verifyCalls += 1;
+      },
+    });
+    expect(fetchCount).toBe(1);
+    expect(verifyCalls).toBe(1);
+
+    // Even with valid PINNED, unpinned binarySha256 still re-runs host verification against
+    // the verified archive cache rather than trusting verified=true in PINNED.
+    const second = await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest: unpinnedManifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {
+        verifyCalls += 1;
+      },
+    });
+    expect(second.cached).toBe(true);
+    expect(second.verified).toBe(true);
+    expect(fetchCount).toBe(1);
+    expect(verifyCalls).toBe(2);
+
+    // Tampered binary + matching tampered PINNED is rejected against the cached archive.
+    const tampered = fakeMachOArm64("tampered-unpinned");
+    await writeFile(second.paths.ffmpeg!, tampered, { mode: 0o755 });
+    const markerPath = join(destDir, "PINNED");
+    await writeFile(
+      markerPath,
+      (await readFile(markerPath, "utf8")).replace(
+        `binary.ffmpeg=${sha256Hex(ffmpegPayload)}`,
+        `binary.ffmpeg=${sha256Hex(tampered)}`,
+      ),
+      "utf8",
+    );
+    const repaired = await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest: unpinnedManifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {
+        verifyCalls += 1;
+      },
+    });
+    expect(repaired.cached).toBe(false);
+    expect((await readFile(second.paths.ffmpeg!)).equals(ffmpegPayload)).toBe(true);
+    expect(fetchCount).toBe(1);
+
+    // Missing archive in cacheDir invalidates fast path and re-downloads.
+    await rm(join(cacheDir, `${sha256Hex(ffmpegZip)}.zip`));
+    const refetched = await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest: unpinnedManifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {
+        verifyCalls += 1;
+      },
+    });
+    expect(refetched.cached).toBe(false);
+    expect(fetchCount).toBe(2);
+  });
+
+  it("sweeps leftover temp files on startup and clears PINNED + partial binaries on publish failure", async () => {
+    const root = await makeTempDir();
+    const destDir = join(root, "vendor", "ffmpeg");
+    const cacheDir = join(root, "cache");
+    const ffmpegPayload = fakeMachOArm64("ffmpeg-partial");
+    const ffprobePayload = fakeMachOArm64("ffprobe-partial");
+    const ffmpegZip = buildTestZip([{ name: "ffmpeg", content: ffmpegPayload }]);
+    const ffprobeZip = buildTestZip([{ name: "ffprobe", content: ffprobePayload }]);
+    const manifest = {
+      "darwin-arm64": {
+        ffmpeg: {
+          ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
+          url: "https://example.test/ffmpeg.zip",
+          sha256: sha256Hex(ffmpegZip),
+          binarySha256: sha256Hex(ffmpegPayload),
+          bytes: ffmpegZip.byteLength,
+        },
+        ffprobe: {
+          ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
+          url: "https://example.test/ffprobe.zip",
+          sha256: sha256Hex(ffprobeZip),
+          binarySha256: sha256Hex(ffprobePayload),
+          bytes: ffprobeZip.byteLength,
+        },
+      },
+      "win32-x64": FFMPEG_BUNDLE_MANIFEST["win32-x64"],
+    };
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("ffmpeg.zip")) {
+        return new Response(new Uint8Array(ffmpegZip), { status: 200 });
+      }
+      return new Response(new Uint8Array(ffprobeZip), { status: 200 });
+    };
+
+    // First install succeeds cleanly; then plant a leftover .tmp file and confirm startup sweep removes it.
+    await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {},
+    });
+    const strayTemp = join(destDir, "ffmpeg.0123456789abcdef.tmp");
+    await writeFile(strayTemp, "leftover", "utf8");
+    const cachedHit = await ensureBundledFfmpeg({
+      destDir,
+      cacheDir,
+      platformKey: "darwin-arm64",
+      tools: ["ffmpeg"],
+      manifest,
+      fetchImpl: fakeFetch,
+      verifyBinary: async () => {},
+    });
+    expect(cachedHit.cached).toBe(true);
+    expect(await readdir(destDir)).not.toContain("ffmpeg.0123456789abcdef.tmp");
+
+    // Simulate second-binary publish failure after first binary (ffmpeg) is renamed into place:
+    // replace ffprobe destination with a directory so rename(staged, ffprobe) fails.
+    await mkdir(join(destDir, "ffprobe", "nested"), { recursive: true });
+    await expect(
+      ensureBundledFfmpeg({
+        destDir,
+        cacheDir,
+        platformKey: "darwin-arm64",
+        tools: ["ffmpeg", "ffprobe"],
+        manifest,
+        fetchImpl: fakeFetch,
+        verifyBinary: async () => {},
+      }),
+    ).rejects.toThrow();
+
+    const remainingEntries = await readdir(destDir);
+    expect(remainingEntries).not.toContain("PINNED");
+    expect(remainingEntries).not.toContain("ffmpeg");
+    expect(remainingEntries.some((entry) => entry.endsWith(".tmp"))).toBe(false);
   });
 
   it("rejects mismatched SHA-256 digests", async () => {

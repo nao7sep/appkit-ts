@@ -9,14 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  release:
-    name: Build, test, and draft release
+  verify:
+    name: Build, test, and pack
     runs-on: macos-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -48,7 +50,6 @@ jobs:
         run: npm test
 
       - name: Pack distributable
-        id: pack
         shell: bash
         run: |
           tarball="$(npm pack --silent | tail -n 1)"
@@ -56,7 +57,46 @@ jobs:
             echo "Expected packed tarball not found: ${tarball}" >&2
             exit 1
           fi
-          echo "tarball=${tarball}" >> "${GITHUB_OUTPUT}"
+          mkdir -p dist-pack
+          mv "$tarball" dist-pack/
+
+      - name: Upload packed tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: appkit-ts-tarball
+          path: dist-pack/*.tgz
+          if-no-files-found: error
+
+  release:
+    name: Create draft GitHub Release
+    needs: verify
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packed tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: appkit-ts-tarball
+          path: release-assets
+
+      - name: Guard against overwriting a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          err_file="$(mktemp)"
+          trap 'rm -f "$err_file"' EXIT
+          if is_draft="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>"$err_file")"; then
+            if [ "$is_draft" != "true" ]; then
+              echo "Release ${GITHUB_REF_NAME} is already published (isDraft=${is_draft}); refusing to overwrite." >&2
+              exit 1
+            fi
+          elif ! grep -qiE "release not found|HTTP 404" "$err_file"; then
+            cat "$err_file" >&2
+            exit 1
+          fi
 
       - name: Create draft GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -69,4 +109,4 @@ jobs:
             Source-only release of **appkit-ts ${{ github.ref_name }}**.
 
             The attached `.tgz` tarball is the `npm pack` distributable for inspecting the packaged files (`dist/`, `CHANGELOG.md`, `LICENSE`, `README.md`, and `package.json`).
-          files: ${{ steps.pack.outputs.tarball }}
+          files: release-assets/*.tgz

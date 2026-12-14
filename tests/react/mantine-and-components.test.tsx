@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { MantineProvider } from "@mantine/core";
+import { DEFAULT_THEME, MantineProvider, defaultCssVariablesResolver } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTranslator, type Catalogues } from "../../src/i18n/index.js";
@@ -78,11 +78,39 @@ describe("react/mantineTheme", () => {
     expect(resolved.light["--mantine-color-dimmed"]).toBe("#495057");
     expect(resolved.light["--custom-token"]).toBe("#123456");
 
+    const baseResolved = defaultCssVariablesResolver(DEFAULT_THEME);
+    const resolvedLight = resolved.light as Readonly<Record<string, string | undefined>>;
+    const resolvedVariables = resolved.variables as Readonly<Record<string, string | undefined>>;
+    const baseLight = baseResolved.light as Readonly<Record<string, string | undefined>>;
+    const baseVariables = baseResolved.variables as Readonly<Record<string, string | undefined>>;
+    const resolveVarHex = (value: string): string => {
+      let current = value;
+      for (let depth = 0; depth < 4; depth += 1) {
+        const match = /^var\((--[^)]+)\)$/.exec(current);
+        if (!match) return current;
+        const name = match[1]!;
+        const next =
+          resolvedLight[name] ??
+          resolvedVariables[name] ??
+          baseLight[name] ??
+          baseVariables[name];
+        if (!next) throw new Error(`Unresolved CSS variable: ${current}`);
+        current = next;
+      }
+      return current;
+    };
+
+    expect(resolved.light["--mantine-color-blue-outline"]).toBe("var(--mantine-color-blue-8)");
+    expect(resolved.light["--mantine-color-anchor"]).toBe("var(--mantine-color-blue-8)");
+
     // Verify key light and dark pairs clear WCAG AA (4.5:1)
     expect(contrastRatio(resolved.light["--mantine-color-dimmed"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-placeholder"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-error"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.light["--mantine-color-blue-filled"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolveVarHex(resolved.light["--mantine-color-blue-outline"]!), "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolveVarHex(resolved.light["--mantine-color-anchor"]!), "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-blue-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.light["--mantine-color-red-filled"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.light["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-red-light-color"]!, "#ffe3e3")).toBeGreaterThanOrEqual(4.5);

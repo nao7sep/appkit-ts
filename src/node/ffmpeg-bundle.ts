@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
-import { renameWithRetry, tempPathFor, writeFileAtomic } from "./atomic-file.js";
+import { renameWithRetry, sweepTempFiles, tempPathFor, writeFileAtomic } from "./atomic-file.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,6 +17,8 @@ export type FfmpegBundleLayout = "flat" | "tauri-sidecar";
 export interface FfmpegArtifactSpec {
   readonly url: string;
   readonly sha256: string;
+  /** Exact extracted binary SHA-256 when pinned in the trusted manifest. */
+  readonly binarySha256?: string;
   /** Exact archive size in bytes when pinned, preventing oversized memory buffering. */
   readonly bytes?: number;
   /** Exact archive entry name or suffix (normalized to POSIX `/`). */
@@ -35,6 +37,7 @@ export const FFMPEG_BUNDLE_MANIFEST: Readonly<
     ffmpeg: {
       url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
       sha256: "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+      binarySha256: "bc18dd239c4e699e080f0d92d3707004a160da54e12f8d4946e4145080143d40",
       bytes: 28623086,
       entrySuffix: "ffmpeg",
       license: "GPL-3.0-or-later",
@@ -44,6 +47,7 @@ export const FFMPEG_BUNDLE_MANIFEST: Readonly<
     ffprobe: {
       url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
       sha256: "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
+      binarySha256: "9f0f5582b5d59c26279309b71fa8d7e2cec23910a2dfb0212e6724f2e18a521d",
       bytes: 28541295,
       entrySuffix: "ffprobe",
       license: "GPL-3.0-or-later",
@@ -276,7 +280,10 @@ export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): 
       if (method === 0) {
         output = Buffer.from(compressed);
       } else if (method === 8) {
-        output = inflateRawSync(compressed, { maxOutputLength: uncompressedSize });
+        // Node's inflateRawSync rejects maxOutputLength: 0; clamp to >= 1 and rely on the exact length check below.
+        output = inflateRawSync(compressed, {
+          maxOutputLength: Math.max(1, uncompressedSize),
+        });
       } else {
         throw new Error(`Unsupported ZIP compression method ${method} for "${normalizedName}".`);
       }
@@ -531,6 +538,7 @@ export async function ensureBundledFfmpeg(
 
   const manifest = options.manifest ?? FFMPEG_BUNDLE_MANIFEST;
   const destDir = resolve(options.destDir);
+  const cacheDir = resolve(options.cacheDir ?? defaultFfmpegCacheDir());
   const markerName = layout === "tauri-sidecar" ? "PINNED-FFMPEG" : "PINNED";
   const markerPath = join(destDir, markerName);
   const paths: Partial<Record<FfmpegToolName, string>> = {};
@@ -538,14 +546,61 @@ export async function ensureBundledFfmpeg(
     paths[tool] = join(destDir, bundledBinaryFileName(tool, platformKey, layout));
   }
 
+  // Sweep stranded staging/marker temp files before checking cache or publishing so
+  // an interrupted run never leaves oversized .tmp payloads inside a packaged directory.
+  await sweepTempFiles(destDir, [
+    "ffmpeg",
+    "ffprobe",
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    bundledBinaryFileName("ffmpeg", "darwin-arm64", "tauri-sidecar"),
+    bundledBinaryFileName("ffprobe", "darwin-arm64", "tauri-sidecar"),
+    bundledBinaryFileName("ffmpeg", "win32-x64", "tauri-sidecar"),
+    bundledBinaryFileName("ffprobe", "win32-x64", "tauri-sidecar"),
+    "PINNED",
+    "PINNED-FFMPEG",
+  ]);
+  await sweepTempFiles(
+    cacheDir,
+    sortedTools.map((tool) => `${manifest[platformKey][tool].sha256}.zip`),
+  );
+
   const hostMatches = `${process.platform}-${process.arch}` === platformKey;
   const verifyFn =
     options.verifyBinary ?? (hostMatches ? verifyBundledFfmpegBinary : undefined);
   const willVerify = verifyFn !== undefined;
 
-  // Fast idempotent path: marker matches version/platform/layout/tools/archive hashes,
-  // binary hashes match on disk, executable bit is intact on POSIX, and native verification
-  // is not missing when running on the matching host.
+  const archiveCache = new Map<string, Buffer>();
+  const readVerifiedCachedArchive = async (spec: FfmpegArtifactSpec): Promise<Buffer | null> => {
+    const memo = archiveCache.get(spec.sha256);
+    if (memo && (spec.bytes === undefined || memo.byteLength === spec.bytes)) {
+      return memo;
+    }
+
+    const cachedZipPath = join(cacheDir, `${spec.sha256}.zip`);
+    try {
+      const cachedBytes = await readFile(cachedZipPath);
+      if (
+        (spec.bytes === undefined || cachedBytes.byteLength === spec.bytes) &&
+        sha256Hex(cachedBytes) === spec.sha256
+      ) {
+        archiveCache.set(spec.sha256, cachedBytes);
+        return cachedBytes;
+      }
+    } catch {
+      // Cache miss or unreadable; caller handles fallback/download.
+    }
+    return null;
+  };
+
+  // Fast idempotent path anchored to the trusted manifest (never trusting binary.<tool>
+  // or verified=true from the writable marker file alone):
+  // - If spec.binarySha256 is pinned in the manifest, verify the on-disk binary against it.
+  // - Otherwise, verify the cached archive in cacheDir, compare the on-disk binary against
+  //   the extracted entry, and re-run native verification when running on the host.
+  let fastPathReady = false;
+  const unpinnedToVerify: FfmpegToolName[] = [];
+
   try {
     const existingText = await readFile(markerPath, "utf8");
     const parsed = parseMarker(existingText);
@@ -563,63 +618,73 @@ export async function ensureBundledFfmpeg(
     if (metadataMatches) {
       let allIntact = true;
       for (const tool of sortedTools) {
-        const expectedBinHash = parsed.get(`binary.${tool}`);
-        if (!expectedBinHash) {
-          allIntact = false;
-          break;
-        }
+        const spec = manifest[platformKey][tool];
         const info = await stat(paths[tool]!).catch(() => null);
         if (!info || !info.isFile() || info.size === 0) {
           allIntact = false;
           break;
         }
-        if (process.platform !== "win32" && !platformKey.startsWith("win32-") && (info.mode & 0o111) === 0) {
+        if (
+          process.platform !== "win32" &&
+          !platformKey.startsWith("win32-") &&
+          (info.mode & 0o111) === 0
+        ) {
           allIntact = false;
           break;
         }
         const diskBytes = await readFile(paths[tool]!).catch(() => null);
-        if (!diskBytes || sha256Hex(diskBytes) !== expectedBinHash) {
+        if (!diskBytes) {
           allIntact = false;
           break;
         }
+        if (spec.binarySha256 !== undefined) {
+          if (sha256Hex(diskBytes) !== spec.binarySha256) {
+            allIntact = false;
+            break;
+          }
+        } else {
+          const cachedArchive = await readVerifiedCachedArchive(spec);
+          if (!cachedArchive) {
+            allIntact = false;
+            break;
+          }
+          const expectedEntryBytes = extractZipEntryBySuffix(cachedArchive, spec.entrySuffix);
+          if (sha256Hex(diskBytes) !== sha256Hex(expectedEntryBytes)) {
+            allIntact = false;
+            break;
+          }
+          if (verifyFn) {
+            unpinnedToVerify.push(tool);
+          }
+        }
       }
-      if (allIntact) {
-        return {
-          version: FFMPEG_BUNDLE_VERSION,
-          platformKey,
-          destDir,
-          cached: true,
-          verified: markerVerified,
-          paths,
-        };
-      }
+      fastPathReady = allIntact;
     }
   } catch {
-    // Missing or unreadable marker; proceed to populate.
+    // Missing/unreadable marker or corrupt cached archive; proceed to populate.
+    fastPathReady = false;
   }
 
-  const cacheDir = resolve(options.cacheDir ?? defaultFfmpegCacheDir());
+  if (fastPathReady) {
+    for (const tool of unpinnedToVerify) {
+      await verifyFn!(paths[tool]!, tool);
+    }
+    return {
+      version: FFMPEG_BUNDLE_VERSION,
+      platformKey,
+      destDir,
+      cached: true,
+      verified: willVerify,
+      paths,
+    };
+  }
+
   await mkdir(destDir, { recursive: true });
   await mkdir(cacheDir, { recursive: true });
 
-  const archiveCache = new Map<string, Buffer>();
   const getVerifiedArchive = async (spec: FfmpegArtifactSpec): Promise<Buffer> => {
-    const memo = archiveCache.get(spec.sha256);
-    if (memo) return memo;
-
-    const cachedZipPath = join(cacheDir, `${spec.sha256}.zip`);
-    try {
-      const cachedBytes = await readFile(cachedZipPath);
-      if (
-        (spec.bytes === undefined || cachedBytes.byteLength === spec.bytes) &&
-        sha256Hex(cachedBytes) === spec.sha256
-      ) {
-        archiveCache.set(spec.sha256, cachedBytes);
-        return cachedBytes;
-      }
-    } catch {
-      // Cache miss or unreadable; download fresh.
-    }
+    const cached = await readVerifiedCachedArchive(spec);
+    if (cached) return cached;
 
     options.log?.(`Downloading FFmpeg ${FFMPEG_BUNDLE_VERSION} (${platformKey}) from ${spec.url}`);
     const downloaded = await downloadHttpsArchive(spec.url, {
@@ -633,6 +698,7 @@ export async function ensureBundledFfmpeg(
         `FFmpeg archive SHA-256 mismatch for ${spec.url}: expected ${spec.sha256}, got ${actualSha}.`,
       );
     }
+    const cachedZipPath = join(cacheDir, `${spec.sha256}.zip`);
     await writeFileAtomic(cachedZipPath, downloaded, { knownChanged: true });
     archiveCache.set(spec.sha256, downloaded);
     return downloaded;
@@ -647,6 +713,7 @@ export async function ensureBundledFfmpeg(
   // Stage, validate architecture, and run native license/version probes BEFORE publishing
   // any binary into its final path so a rejected binary can never remain installed.
   const stagedFiles: Array<{ tool: FfmpegToolName; stagedPath: string; targetPath: string }> = [];
+  const publishedTargets: string[] = [];
   const binaryHashes = new Map<FfmpegToolName, string>();
   const mode = platformKey.startsWith("win32-") ? undefined : 0o755;
 
@@ -655,6 +722,12 @@ export async function ensureBundledFfmpeg(
       const spec = manifest[platformKey][tool];
       const archiveBytes = await getVerifiedArchive(spec);
       const binaryBytes = extractZipEntryBySuffix(archiveBytes, spec.entrySuffix);
+      const binarySha = sha256Hex(binaryBytes);
+      if (spec.binarySha256 !== undefined && binarySha !== spec.binarySha256) {
+        throw new Error(
+          `Extracted ${tool} binary SHA-256 mismatch for ${platformKey}: expected ${spec.binarySha256}, got ${binarySha}.`,
+        );
+      }
       if (platformKey === "darwin-arm64" && !hasMachOArm64Slice(binaryBytes)) {
         throw new Error(
           `Extracted ${tool} for darwin-arm64 does not contain a valid native arm64 Mach-O slice.`,
@@ -669,6 +742,7 @@ export async function ensureBundledFfmpeg(
       const targetPath = paths[tool]!;
       const stagedPath = tempPathFor(targetPath);
       const handle = await open(stagedPath, "wx", mode ?? 0o600);
+      stagedFiles.push({ tool, stagedPath, targetPath });
       try {
         await handle.writeFile(binaryBytes);
         if (process.platform !== "win32" && mode !== undefined) {
@@ -678,17 +752,17 @@ export async function ensureBundledFfmpeg(
       } finally {
         await handle.close();
       }
-      stagedFiles.push({ tool, stagedPath, targetPath });
 
       if (verifyFn) {
         await verifyFn(stagedPath, tool);
       }
-      binaryHashes.set(tool, sha256Hex(binaryBytes));
+      binaryHashes.set(tool, binarySha);
     }
 
     // All tools passed verification; atomically publish every binary and then write PINNED.
     for (const entry of stagedFiles) {
       await renameWithRetry(entry.stagedPath, entry.targetPath);
+      publishedTargets.push(entry.targetPath);
     }
     const nextMarker = formatMarker(
       platformKey,
@@ -702,6 +776,12 @@ export async function ensureBundledFfmpeg(
   } catch (error: unknown) {
     for (const entry of stagedFiles) {
       await rm(entry.stagedPath, { force: true }).catch(() => {});
+    }
+    if (publishedTargets.length > 0) {
+      await rm(markerPath, { force: true }).catch(() => {});
+      for (const publishedTarget of publishedTargets) {
+        await rm(publishedTarget, { force: true }).catch(() => {});
+      }
     }
     throw error;
   }
@@ -746,8 +826,12 @@ export function resolveBundledFfmpegBinary(
     if (!dir) continue;
     const candidate = join(dir, fileName);
     checked.push(candidate);
-    if (existsSync(candidate)) {
-      return candidate;
+    try {
+      if (statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Not present or inaccessible; try next search directory.
     }
   }
 

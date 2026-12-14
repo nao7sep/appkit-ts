@@ -106,9 +106,10 @@ export interface CssVariablesOverrides {
 
 /**
  * Create a Mantine `CSSVariablesResolver` with WCAG AA (>= 4.5:1) light/dark
- * semantic colors for dimmed text, placeholders, borders, errors, and
- * blue/red/teal/yellow/orange/green controls, merged with optional app-specific
- * overrides.
+ * semantic colors for dimmed text, placeholders, errors, links/anchors, and
+ * blue/red/teal/yellow/orange/green text/outline-label and filled-control
+ * tokens, while keeping border tokens tuned for crisp visual separation, merged
+ * with optional app-specific overrides.
  */
 export function createAppCssVariablesResolver(
   overrides: CssVariablesOverrides = {},
@@ -133,7 +134,9 @@ export function createAppCssVariablesResolver(
       "--mantine-color-teal-text": "#087f5b",
       "--mantine-color-blue-filled": "#1971c2",
       "--mantine-color-blue-filled-hover": "#1864ab",
+      "--mantine-color-blue-outline": "var(--mantine-color-blue-8)",
       "--mantine-color-blue-text": "#1971c2",
+      "--mantine-color-anchor": "var(--mantine-color-blue-8)",
       "--mantine-color-yellow-light-color": "#7c4800",
       "--mantine-color-orange-light-color": "#9c3208",
       "--mantine-color-green-text": "#1f6f31",

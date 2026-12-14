@@ -1,6 +1,6 @@
 # appkit-ts
 
-Personal internal shared TypeScript foundation for Yoshinao Inoguchi's desktop and CLI applications, split into strict runtime-isolated subpath exports compiled with pure `tsc -b` project references.
+Shared TypeScript foundation with strict runtime-isolated subpath exports for core, i18n, counts, React/Mantine, Node.js, and Electron.
 
 > **Internal shared foundation (quasi-product):** This repository is published openly for transparency and reproducible source builds of the developer's own applications rather than as a general-purpose third-party framework. It is not published to the npm registry, carries no backwards-compatibility promise across versions, and has no external feature roadmap.
 
@@ -71,9 +71,9 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 [MIT License](LICENSE) © 2026 Yoshinao Inoguchi
 
-## Contact
+## Links
 
-- **Name:** Yoshinao Inoguchi
-- **GitHub:** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
-- **X:** [@nao7sep](https://x.com/nao7sep)
+- **Repository:** [nao7sep/appkit-ts](https://github.com/nao7sep/appkit-ts)
+- **Developer:** Yoshinao Inoguchi
 - **Email:** [yoshinao@inoguchi.com](mailto:yoshinao@inoguchi.com)
+- **X:** [@nao7sep](https://x.com/nao7sep)

@@ -409,8 +409,8 @@ describe("electron/shell", () => {
     expect(isAllowedExternalUrl("file:///etc/passwd")).toBe(false);
     expect(isAllowedExternalUrl("javascript:alert(1)")).toBe(false);
 
-    await openExternalUrl("https://inoguchi.com");
-    expect(mockShell.openExternal).toHaveBeenCalledWith("https://inoguchi.com");
+    await openExternalUrl("https://example.com");
+    expect(mockShell.openExternal).toHaveBeenCalledWith("https://example.com");
     await expect(openExternalUrl("file:///etc/passwd")).rejects.toThrow(/not allowed/i);
 
     const dir = await makeTempDir();

@@ -373,7 +373,7 @@ describe("react/AboutModal", () => {
       .mockRejectedValueOnce(new Error("repo blocked"))
       .mockRejectedValueOnce(new Error("x blocked"));
     const linkError = vi.fn(
-      (detail: string, target: "repo" | "profile" | "email") =>
+      (detail: string, target: "repo" | "profile") =>
         target === "repo" ? `Repo failed: ${detail}` : `Profile failed: ${detail}`,
     );
 
@@ -474,113 +474,152 @@ describe("react/AboutModal", () => {
     expect(screen.queryByRole("button", { name: "X" })).toBeNull();
   });
 
-  it("renders email as an external-link mailto button in the same button row and surfaces failures independently", async () => {
-    let rejectFirst!: (err: Error) => void;
-    const onOpenExternal = vi
-      .fn<(url: string) => Promise<void>>()
-      .mockResolvedValueOnce(undefined)
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((_resolve, reject) => {
-            rejectFirst = reject;
-          }),
-      )
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("No mail client configured"))
-      .mockResolvedValueOnce(undefined);
+  it("renders email on a second row as a copy-icon button with transient Copied status and error handling", async () => {
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    vi.useFakeTimers();
 
-    const { rerender } = render(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened
-          onClose={() => {}}
-          appName="DemoApp"
-          version="1.0.0"
-          description="Summary."
-          repoUrl="https://github.com/example/demo"
-          developerUrl="https://x.com/example"
-          onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            closeLabel: "Close",
-          }}
-        />
-      </MantineProvider>,
-    );
+    try {
+      let rejectFirst!: (err: Error) => void;
+      const onCopyEmail = vi
+        .fn<(email: string) => Promise<void>>()
+        .mockResolvedValueOnce(undefined)
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("Clipboard denied"))
+        .mockResolvedValueOnce(undefined);
 
-    expect(screen.queryByRole("button", { name: "contact@example.com" })).toBeNull();
+      const { rerender, unmount } = render(
+        <MantineProvider theme={theme}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="DemoApp"
+            version="1.0.0"
+            description="Summary."
+            repoUrl="https://github.com/example/demo"
+            developerUrl="https://x.com/example"
+            email="  contact@example.com  "
+            onCopyEmail={onCopyEmail}
+            onOpenExternal={() => {}}
+            labels={{
+              title: "About DemoApp",
+              closeLabel: "Close",
+              emailCopiedLabel: "Copied!",
+              copyError: (detail) => `Copy failed: ${detail}`,
+            }}
+          />
+        </MantineProvider>,
+      );
 
-    rerender(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened
-          onClose={() => {}}
-          appName="DemoApp"
-          version="1.0.0"
-          description="Summary."
-          repoUrl="https://github.com/example/demo"
-          developerUrl="https://x.com/example"
-          email="  contact@example.com  "
-          onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            closeLabel: "Close",
-            dismissLabel: "Dismiss notice",
-            linkError: (detail, target) => `${target}: ${detail}`,
-          }}
-        />
-      </MantineProvider>,
-    );
+      const githubBtn = screen.getByRole("button", { name: "GitHub" });
+      const xBtn = screen.getByRole("button", { name: "X" });
+      const emailBtn = screen.getByRole("button", { name: "contact@example.com" });
+      expect(githubBtn.parentElement).toBe(xBtn.parentElement);
+      expect(emailBtn.parentElement).not.toBe(githubBtn.parentElement);
+      expect(screen.getByRole("status").textContent).toBe("");
 
-    const githubBtn = screen.getByRole("button", { name: "GitHub" });
-    const xBtn = screen.getByRole("button", { name: "X" });
-    const emailBtn = screen.getByRole("button", { name: "contact@example.com" });
-    expect(githubBtn.parentElement).toBe(xBtn.parentElement);
-    expect(emailBtn.parentElement).toBe(githubBtn.parentElement);
+      fireEvent.click(emailBtn);
+      await flushMicrotasks();
+      expect(onCopyEmail).toHaveBeenCalledWith("contact@example.com");
+      expect(screen.getByRole("status").textContent).toBe("Copied!");
+      expect(screen.getByRole("button", { name: "contact@example.com" })).toBeTruthy();
 
-    fireEvent.click(emailBtn);
-    await flushMicrotasks();
-    expect(onOpenExternal).toHaveBeenNthCalledWith(1, "mailto:contact@example.com");
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByRole("status").textContent).toBe("");
 
-    // Stale rejection after a newer open succeeds does not show an error.
-    fireEvent.click(emailBtn);
-    fireEvent.click(emailBtn);
-    await act(async () => {
-      await Promise.resolve();
-      rejectFirst(new Error("stale mail failure"));
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole("alert")).toBeNull();
+      // Stale rejection after a newer copy succeeds does not overwrite status or raise an error.
+      fireEvent.click(emailBtn);
+      fireEvent.click(emailBtn);
+      await act(async () => {
+        await Promise.resolve();
+        rejectFirst(new Error("stale copy failure"));
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("Copied!");
 
-    // Genuine failure renders inline OperationResult with target "email", and recovery clears it.
-    fireEvent.click(emailBtn);
-    await flushMicrotasks();
-    expect(screen.getByRole("alert").textContent).toContain("email: No mail client configured");
+      // Genuine failure clears Copied status and shows inline error; recovery clears it.
+      fireEvent.click(emailBtn);
+      await flushMicrotasks();
+      expect(screen.getByRole("status").textContent).toBe("");
+      expect(screen.getByRole("alert").textContent).toContain("Copy failed: Clipboard denied");
 
-    fireEvent.click(emailBtn);
-    await flushMicrotasks();
-    expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.click(emailBtn);
+      await flushMicrotasks();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("Copied!");
 
-    // Whitespace-only email renders no email button.
-    rerender(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened
-          onClose={() => {}}
-          appName="DemoApp"
-          version="1.0.0"
-          description="Summary."
-          repoUrl="https://github.com/example/demo"
-          email="   "
-          onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            closeLabel: "Close",
-          }}
-        />
-      </MantineProvider>,
-    );
-    expect(screen.queryByRole("button", { name: "contact@example.com" })).toBeNull();
+      // Unmount cleans up any active reset timer.
+      const timersBeforeUnmount = vi.getTimerCount();
+      expect(timersBeforeUnmount).toBeGreaterThan(0);
+      unmount();
+      expect(vi.getTimerCount()).toBeLessThan(timersBeforeUnmount);
+
+      // Default navigator.clipboard path works without onCopyEmail and omits whitespace-only emails.
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+
+      const rendered2 = render(
+        <MantineProvider theme={theme}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="DemoApp"
+            version="1.0.0"
+            description="Summary."
+            repoUrl="https://github.com/example/demo"
+            email="contact@example.com"
+            onOpenExternal={() => {}}
+            labels={{
+              title: "About DemoApp",
+              closeLabel: "Close",
+            }}
+          />
+        </MantineProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
+      await flushMicrotasks();
+      expect(writeText).toHaveBeenCalledWith("contact@example.com");
+      expect(screen.getByRole("status").textContent).toBe("Copied");
+
+      rendered2.rerender(
+        <MantineProvider theme={theme}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="DemoApp"
+            version="1.0.0"
+            description="Summary."
+            repoUrl="https://github.com/example/demo"
+            email="   "
+            onOpenExternal={() => {}}
+            labels={{
+              title: "About DemoApp",
+              closeLabel: "Close",
+            }}
+          />
+        </MantineProvider>,
+      );
+      expect(screen.queryByRole("button", { name: "contact@example.com" })).toBeNull();
+      void rerender;
+    } finally {
+      vi.useRealTimers();
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+    }
   });
 });
 

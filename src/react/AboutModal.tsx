@@ -4,9 +4,12 @@ import { errorDetail } from "../core/credentials.js";
 import { AppModal } from "./AppModal.js";
 import { OperationResult } from "./OperationResult.js";
 
-type LinkKey = "repo" | "developer" | "email";
+type LinkKey = "repo" | "developer";
+type FailureKey = LinkKey | "copy";
 
-export type AboutLinkTarget = "repo" | "profile" | "email";
+export type AboutLinkTarget = "repo" | "profile";
+
+const EMAIL_COPIED_RESET_MS = 2000;
 
 function DefaultExternalLinkIcon() {
   return (
@@ -28,6 +31,43 @@ function DefaultExternalLinkIcon() {
   );
 }
 
+function DefaultCopyIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+function DefaultCheckIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
 export interface AboutModalLabels {
   readonly title: string;
   readonly versionText?: string;
@@ -35,13 +75,17 @@ export interface AboutModalLabels {
   readonly githubLabel?: string;
   /** Label for the optional developer profile button (defaults to `"X"` when `developerUrl` is provided). */
   readonly developerLabel?: string;
+  /** Temporary confirmation shown beside the email button after copying (defaults to `"Copied"`). */
+  readonly emailCopiedLabel?: string;
   readonly closeLabel: string;
   /** Optional accessible label for the header close button (defaults to `closeLabel`). */
   readonly closeButtonLabel?: string;
   /** Optional localized legal line overriding `copyright` + `license`. */
   readonly copyrightLine?: string;
-  /** Optional formatter for link open errors; receives masked error detail and target (`"repo"`, `"profile"`, or `"email"`). */
+  /** Optional formatter for link open errors; receives masked error detail and target (`"repo"` or `"profile"`). */
   readonly linkError?: (detail: string, target: AboutLinkTarget) => string;
+  /** Optional formatter for email copy errors; receives masked error detail. */
+  readonly copyError?: (detail: string) => string;
   readonly dismissLabel?: string;
 }
 
@@ -54,8 +98,10 @@ export interface AboutModalProps {
   readonly repoUrl: string;
   /** Optional developer profile URL (for example X). Uses `labels.developerLabel` or `"X"` by default. */
   readonly developerUrl?: string;
-  /** Optional public contact email rendered as an external-link `mailto:` button using the address itself as the label. */
+  /** Optional public contact email shown on the second row as a copy button using the address as its label. */
   readonly email?: string;
+  /** Optional custom copy handler for `email` (defaults to `navigator.clipboard.writeText`). */
+  readonly onCopyEmail?: (email: string) => Promise<void> | void;
   /** Optional localized full copyright/license line. Overrides `copyright` + `license` when provided. */
   readonly copyrightLine?: string;
   /** Optional copyright notice (e.g. `"© 2026 Author"`). */
@@ -64,6 +110,10 @@ export interface AboutModalProps {
   readonly license?: string;
   /** Optional custom icon for external link buttons (defaults to an inline 14px SVG). */
   readonly externalIcon?: ReactNode;
+  /** Optional custom trailing icon for the email copy button (defaults to an inline 14px copy SVG). */
+  readonly copyIcon?: ReactNode;
+  /** Optional custom trailing icon shown briefly after copying the email (defaults to an inline 14px check SVG). */
+  readonly copiedIcon?: ReactNode;
   readonly onOpenExternal: (url: string) => Promise<void> | void;
   readonly labels: AboutModalLabels;
   readonly fallbackFocus?: () => HTMLElement | null;
@@ -78,24 +128,36 @@ export function AboutModal({
   repoUrl,
   developerUrl,
   email,
+  onCopyEmail,
   copyrightLine,
   copyright,
   license,
   externalIcon,
+  copyIcon,
+  copiedIcon,
   onOpenExternal,
   labels,
   fallbackFocus,
 }: AboutModalProps) {
-  const attemptsRef = useRef<Record<LinkKey, number>>({
+  const attemptsRef = useRef<Record<FailureKey, number>>({
     repo: 0,
     developer: 0,
-    email: 0,
+    copy: 0,
   });
-  const [failures, setFailures] = useState<Partial<Record<LinkKey, string>>>({});
+  const [failures, setFailures] = useState<Partial<Record<FailureKey, string>>>({});
+  const [emailCopied, setEmailCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const resolvedEmail = email?.trim() ? email.trim() : null;
 
-  const clearFailure = useCallback((key: LinkKey) => {
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
+
+  const clearFailure = useCallback((key: FailureKey) => {
     setFailures((prev) => {
       if (prev[key] === undefined) return prev;
       const next = { ...prev };
@@ -108,23 +170,28 @@ export function AboutModal({
     return () => {
       attemptsRef.current.repo += 1;
       attemptsRef.current.developer += 1;
-      attemptsRef.current.email += 1;
+      attemptsRef.current.copy += 1;
+      clearCopyTimer();
     };
-  }, []);
+  }, [clearCopyTimer]);
 
   useEffect(() => {
     if (!opened) {
       attemptsRef.current.repo += 1;
       attemptsRef.current.developer += 1;
-      attemptsRef.current.email += 1;
+      attemptsRef.current.copy += 1;
+      clearCopyTimer();
+      setEmailCopied(false);
       setFailures({});
     }
-  }, [opened]);
+  }, [opened, clearCopyTimer]);
 
   useEffect(() => {
-    attemptsRef.current.email += 1;
-    clearFailure("email");
-  }, [resolvedEmail, clearFailure]);
+    attemptsRef.current.copy += 1;
+    clearCopyTimer();
+    setEmailCopied(false);
+    clearFailure("copy");
+  }, [resolvedEmail, clearCopyTimer, clearFailure]);
 
   const handleOpenLink = async (key: LinkKey, url: string): Promise<void> => {
     const attempt = ++attemptsRef.current[key];
@@ -135,14 +202,47 @@ export function AboutModal({
     } catch (error: unknown) {
       if (attemptsRef.current[key] !== attempt) return;
       const detail = errorDetail(error);
-      const target: AboutLinkTarget =
-        key === "repo" ? "repo" : key === "developer" ? "profile" : "email";
+      const target: AboutLinkTarget = key === "repo" ? "repo" : "profile";
       const message = labels.linkError ? labels.linkError(detail, target) : detail;
       setFailures((prev) => ({ ...prev, [key]: message }));
     }
   };
 
-  const dismissFailure = (key: LinkKey): void => {
+  const handleCopyEmail = async (value: string): Promise<void> => {
+    const attempt = ++attemptsRef.current.copy;
+    try {
+      if (onCopyEmail) {
+        await onCopyEmail(value);
+      } else {
+        if (
+          typeof navigator === "undefined" ||
+          typeof navigator.clipboard?.writeText !== "function"
+        ) {
+          throw new Error("Clipboard is unavailable");
+        }
+        await navigator.clipboard.writeText(value);
+      }
+      if (attemptsRef.current.copy !== attempt) return;
+      clearFailure("copy");
+      clearCopyTimer();
+      setEmailCopied(true);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setEmailCopied(false);
+      }, EMAIL_COPIED_RESET_MS);
+    } catch (error: unknown) {
+      if (attemptsRef.current.copy !== attempt) return;
+      clearCopyTimer();
+      setEmailCopied(false);
+      const detail = errorDetail(error);
+      const message = labels.copyError
+        ? labels.copyError(detail)
+        : detail || "Could not copy email";
+      setFailures((prev) => ({ ...prev, copy: message }));
+    }
+  };
+
+  const dismissFailure = (key: FailureKey): void => {
     attemptsRef.current[key] += 1;
     clearFailure(key);
   };
@@ -154,9 +254,12 @@ export function AboutModal({
     copyrightLine ??
     labels.copyrightLine ??
     (legalParts.length > 0 ? legalParts.join(" · ") : null);
-  const icon = externalIcon ?? <DefaultExternalLinkIcon />;
+  const resolvedExternalIcon = externalIcon ?? <DefaultExternalLinkIcon />;
+  const resolvedCopyIcon = copyIcon ?? <DefaultCopyIcon />;
+  const resolvedCopiedIcon = copiedIcon ?? <DefaultCheckIcon />;
   const githubLabel = labels.githubLabel ?? "GitHub";
   const developerLabel = labels.developerLabel ?? "X";
+  const emailCopiedLabel = labels.emailCopiedLabel ?? "Copied";
 
   return (
     <AppModal
@@ -186,38 +289,46 @@ export function AboutModal({
 
         <Text size="sm">{description}</Text>
 
-        <Group gap="xs" wrap="wrap">
-          <Button
-            variant="default"
-            size="sm"
-            rightSection={icon}
-            onClick={() => void handleOpenLink("repo", repoUrl)}
-          >
-            {githubLabel}
-          </Button>
-          {developerUrl ? (
+        <Stack gap="xs">
+          <Group gap="xs">
             <Button
               variant="default"
               size="sm"
-              rightSection={icon}
-              onClick={() => void handleOpenLink("developer", developerUrl)}
+              rightSection={resolvedExternalIcon}
+              onClick={() => void handleOpenLink("repo", repoUrl)}
             >
-              {developerLabel}
+              {githubLabel}
             </Button>
-          ) : null}
-          {resolvedEmail ? (
-            <Button
-              variant="default"
-              size="sm"
-              rightSection={icon}
-              onClick={() => void handleOpenLink("email", `mailto:${resolvedEmail}`)}
-            >
-              {resolvedEmail}
-            </Button>
-          ) : null}
-        </Group>
+            {developerUrl ? (
+              <Button
+                variant="default"
+                size="sm"
+                rightSection={resolvedExternalIcon}
+                onClick={() => void handleOpenLink("developer", developerUrl)}
+              >
+                {developerLabel}
+              </Button>
+            ) : null}
+          </Group>
 
-        {(["repo", "developer", "email"] as const).map((key) =>
+          {resolvedEmail ? (
+            <Group gap="xs" align="center" wrap="wrap">
+              <Button
+                variant="default"
+                size="sm"
+                rightSection={emailCopied ? resolvedCopiedIcon : resolvedCopyIcon}
+                onClick={() => void handleCopyEmail(resolvedEmail)}
+              >
+                {resolvedEmail}
+              </Button>
+              <Text size="xs" c="dimmed" role="status" aria-live="polite">
+                {emailCopied ? emailCopiedLabel : ""}
+              </Text>
+            </Group>
+          ) : null}
+        </Stack>
+
+        {(["repo", "developer", "copy"] as const).map((key) =>
           failures[key] ? (
             <OperationResult
               key={key}

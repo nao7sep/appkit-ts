@@ -215,11 +215,17 @@ function isTransientWindowsRenameError(error: unknown, platform = process.platfo
 export async function renameWithRetry(
   fromPath: string,
   toPath: string,
-  options?: { readonly platform?: NodeJS.Platform; readonly renameImpl?: typeof rename },
+  options?: {
+    readonly platform?: NodeJS.Platform;
+    readonly renameImpl?: typeof rename;
+    readonly signal?: AbortSignal;
+  },
 ): Promise<void> {
   const platform = options?.platform ?? process.platform;
   const doRename = options?.renameImpl ?? rename;
+  const signal = options?.signal;
   for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted();
     try {
       await doRename(fromPath, toPath);
       return;
@@ -227,7 +233,7 @@ export async function renameWithRetry(
       if (attempt + 1 >= WINDOWS_RENAME_MAX_ATTEMPTS || !isTransientWindowsRenameError(error, platform)) {
         throw error;
       }
-      await delay(WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt);
+      await delay(WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt, undefined, { signal });
     }
   }
 }

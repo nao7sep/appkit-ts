@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
-import { writeFileAtomic } from "./atomic-file.js";
+import { renameWithRetry, tempPathFor, writeFileAtomic } from "./atomic-file.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,6 +17,8 @@ export type FfmpegBundleLayout = "flat" | "tauri-sidecar";
 export interface FfmpegArtifactSpec {
   readonly url: string;
   readonly sha256: string;
+  /** Exact archive size in bytes when pinned, preventing oversized memory buffering. */
+  readonly bytes?: number;
   /** Exact archive entry name or suffix (normalized to POSIX `/`). */
   readonly entrySuffix: string;
   readonly license: "GPL-3.0-or-later";
@@ -33,17 +35,19 @@ export const FFMPEG_BUNDLE_MANIFEST: Readonly<
     ffmpeg: {
       url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
       sha256: "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+      bytes: 28623086,
       entrySuffix: "ffmpeg",
       license: "GPL-3.0-or-later",
-      sourceUrl: "https://ffmpeg.org/download.html",
+      sourceUrl: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
       builderUrl: "https://ffmpeg.martin-riedl.de/",
     },
     ffprobe: {
       url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
       sha256: "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
+      bytes: 28541295,
       entrySuffix: "ffprobe",
       license: "GPL-3.0-or-later",
-      sourceUrl: "https://ffmpeg.org/download.html",
+      sourceUrl: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
       builderUrl: "https://ffmpeg.martin-riedl.de/",
     },
   },
@@ -51,6 +55,7 @@ export const FFMPEG_BUNDLE_MANIFEST: Readonly<
     ffmpeg: {
       url: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
       sha256: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      bytes: 119467219,
       entrySuffix: "bin/ffmpeg.exe",
       license: "GPL-3.0-or-later",
       sourceUrl: "https://github.com/FFmpeg/FFmpeg/commit/74e4393595",
@@ -59,6 +64,7 @@ export const FFMPEG_BUNDLE_MANIFEST: Readonly<
     ffprobe: {
       url: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
       sha256: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      bytes: 119467219,
       entrySuffix: "bin/ffprobe.exe",
       license: "GPL-3.0-or-later",
       sourceUrl: "https://github.com/FFmpeg/FFmpeg/commit/74e4393595",
@@ -76,6 +82,8 @@ const MAX_REDIRECTS = 10;
 const DEFAULT_FETCH_TIMEOUT_MS = 10 * 60 * 1000;
 const VERIFY_EXEC_TIMEOUT_MS = 30 * 1000;
 const NONFREE_OUTPUT_RE = /--enable-nonfree|has nonfree parts|not legally redistributable/i;
+const GPLV3_LICENSE_RE = /GNU General Public License.*version 3/is;
+const GPLV3_CONFIG_RE = /(?=.*--enable-gpl)(?=.*--enable-version3)/is;
 
 export function currentFfmpegPlatformKey(
   platform: NodeJS.Platform = process.platform,
@@ -117,43 +125,89 @@ export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/**
- * Check whether `bytes` is a macOS Mach-O executable carrying a native ARM64 slice
- * (either a thin 64-bit ARM64 Mach-O or a universal Fat binary containing ARM64).
- */
-export function hasMachOArm64Slice(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < 8) return false;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+function isThinMachOArm64At(bytes: Uint8Array, offset: number, length: number): boolean {
+  // Complete 64-bit Mach-O header is 32 bytes.
+  if (length < 32 || offset < 0 || offset + 32 > bytes.byteLength) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 32);
   const magicBE = view.getUint32(0, false);
   const CPU_TYPE_ARM64 = 0x0100000c;
 
-  // Thin 64-bit Mach-O: 0xfeedfacf (big-endian) or 0xcffaedfe (little-endian).
   if (magicBE === 0xfeedfacf) {
     return view.getUint32(4, false) === CPU_TYPE_ARM64;
   }
   if (magicBE === 0xcffaedfe) {
     return view.getUint32(4, true) === CPU_TYPE_ARM64;
   }
+  return false;
+}
+
+/**
+ * Check whether `bytes` is a macOS Mach-O executable carrying a valid native
+ * ARM64 slice (either a thin 64-bit ARM64 Mach-O or a universal Fat binary
+ * whose ARM64 slice lies in bounds and carries a valid 64-bit ARM64 header).
+ */
+export function hasMachOArm64Slice(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 32) return false;
+  if (isThinMachOArm64At(bytes, 0, bytes.byteLength)) return true;
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magicBE = view.getUint32(0, false);
+  const CPU_TYPE_ARM64 = 0x0100000c;
 
   // Universal Fat Mach-O: 0xcafebabe (32-bit offsets) or 0xcafebabf (64-bit offsets), always big-endian.
   if (magicBE === 0xcafebabe || magicBE === 0xcafebabf) {
     const count = view.getUint32(4, false);
-    const entrySize = magicBE === 0xcafebabe ? 20 : 32;
+    const isFat64 = magicBE === 0xcafebabf;
+    const entrySize = isFat64 ? 32 : 20;
     if (count === 0 || count > 64 || 8 + count * entrySize > bytes.byteLength) {
       return false;
     }
     for (let i = 0; i < count; i += 1) {
-      const cpuType = view.getUint32(8 + i * entrySize, false);
-      if (cpuType === CPU_TYPE_ARM64) return true;
+      const base = 8 + i * entrySize;
+      const cpuType = view.getUint32(base, false);
+      if (cpuType !== CPU_TYPE_ARM64) continue;
+      const sliceOffset = isFat64 ? Number(view.getBigUint64(base + 8, false)) : view.getUint32(base + 8, false);
+      const sliceSize = isFat64 ? Number(view.getBigUint64(base + 16, false)) : view.getUint32(base + 12, false);
+      if (
+        Number.isSafeInteger(sliceOffset) &&
+        Number.isSafeInteger(sliceSize) &&
+        sliceOffset >= 8 + count * entrySize &&
+        sliceOffset + sliceSize <= bytes.byteLength &&
+        isThinMachOArm64At(bytes, sliceOffset, sliceSize)
+      ) {
+        return true;
+      }
     }
   }
   return false;
 }
 
 /**
+ * Check whether `bytes` is a Windows x64 (`IMAGE_FILE_MACHINE_AMD64`) PE executable.
+ */
+export function hasPeAmd64Header(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 64) return false;
+  if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) return false; // "MZ"
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const peOffset = view.getUint32(60, true);
+  if (peOffset < 64 || peOffset + 6 > bytes.byteLength) return false;
+  if (
+    bytes[peOffset] !== 0x50 ||
+    bytes[peOffset + 1] !== 0x45 ||
+    bytes[peOffset + 2] !== 0x00 ||
+    bytes[peOffset + 3] !== 0x00
+  ) {
+    return false;
+  }
+  const machine = view.getUint16(peOffset + 4, true);
+  return machine === 0x8664; // IMAGE_FILE_MACHINE_AMD64
+}
+
+/**
  * Pure-Node ZIP reader extracting the first regular file whose normalized POSIX
  * entry name equals `entrySuffix` or ends with `/${entrySuffix}`. Rejects
- * traversal paths (`..` or leading `/`) and supports stored (0) and deflate (8).
+ * traversal paths, symlinks, and ZIP64 records, and enforces `maxOutputLength`
+ * during deflate inflation.
  */
 export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): Buffer {
   const normalizedSuffix = entrySuffix.replaceAll("\\", "/").replace(/^\/+/, "");
@@ -166,12 +220,14 @@ export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): 
     if (cursor + 46 > zipBytes.length || zipBytes.readUInt32LE(cursor) !== 0x02014b50) {
       throw new Error("Invalid ZIP central directory header.");
     }
+    const versionMadeBy = zipBytes.readUInt16LE(cursor + 4);
     const method = zipBytes.readUInt16LE(cursor + 10);
     const compressedSize = zipBytes.readUInt32LE(cursor + 20);
     const uncompressedSize = zipBytes.readUInt32LE(cursor + 24);
     const nameLen = zipBytes.readUInt16LE(cursor + 28);
     const extraLen = zipBytes.readUInt16LE(cursor + 30);
     const commentLen = zipBytes.readUInt16LE(cursor + 32);
+    const externalAttrs = zipBytes.readUInt32LE(cursor + 38);
     const localHeaderOffset = zipBytes.readUInt32LE(cursor + 42);
     if (
       compressedSize === 0xffffffff ||
@@ -182,6 +238,12 @@ export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): 
     }
     const rawName = zipBytes.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Skip POSIX symlinks (made by Unix = 3 and S_IFLNK = 0o120000).
+    const unixMode = (externalAttrs >>> 16) & 0o170000;
+    if ((versionMadeBy >> 8) === 3 && unixMode === 0o120000) {
+      continue;
+    }
 
     const normalizedName = rawName.replaceAll("\\", "/");
     if (
@@ -214,7 +276,7 @@ export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): 
       if (method === 0) {
         output = Buffer.from(compressed);
       } else if (method === 8) {
-        output = inflateRawSync(compressed);
+        output = inflateRawSync(compressed, { maxOutputLength: uncompressedSize });
       } else {
         throw new Error(`Unsupported ZIP compression method ${method} for "${normalizedName}".`);
       }
@@ -231,6 +293,9 @@ export function extractZipEntryBySuffix(zipBytes: Buffer, entrySuffix: string): 
 }
 
 function findZipEocdOffset(zipBytes: Buffer): number {
+  if (zipBytes.length < 22) {
+    throw new Error("Invalid ZIP archive: End of Central Directory record not found.");
+  }
   const minOffset = Math.max(0, zipBytes.length - 22 - 65535);
   for (let offset = zipBytes.length - 22; offset >= minOffset; offset -= 1) {
     if (zipBytes.readUInt32LE(offset) === 0x06054b50) {
@@ -252,6 +317,11 @@ export function assertPureGplFfmpegOutput(
   if (NONFREE_OUTPUT_RE.test(combined)) {
     throw new Error(
       `Refusing bundled ${tool}: binary reports nonfree components and is not legally redistributable.`,
+    );
+  }
+  if (!GPLV3_LICENSE_RE.test(licenseOutput) && !GPLV3_CONFIG_RE.test(versionOutput)) {
+    throw new Error(
+      `Refusing bundled ${tool}: binary did not report GPLv3 licence/configuration evidence.`,
     );
   }
 }
@@ -279,12 +349,14 @@ export async function verifyBundledFfmpegBinary(
 export async function downloadHttpsArchive(
   initialUrl: string,
   options?: {
+    readonly expectedBytes?: number;
     readonly timeoutMs?: number;
     readonly fetchImpl?: typeof fetch;
   },
 ): Promise<Buffer> {
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  const expectedBytes = options?.expectedBytes;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -304,6 +376,7 @@ export async function downloadHttpsArchive(
       });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
+        await response.body?.cancel().catch(() => {});
         if (!location) {
           throw new Error(`Redirect (${response.status}) without Location header from ${currentUrl}`);
         }
@@ -315,10 +388,55 @@ export async function downloadHttpsArchive(
         continue;
       }
       if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
         throw new Error(`Failed to download ${currentUrl}: HTTP ${response.status}`);
       }
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer);
+
+      if (expectedBytes !== undefined) {
+        const cl = response.headers.get("content-length");
+        if (cl !== null && /^\d+$/.test(cl.trim()) && Number(cl.trim()) !== expectedBytes) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error(
+            `FFmpeg archive size mismatch for ${currentUrl}: expected ${expectedBytes} bytes, Content-Length ${cl}.`,
+          );
+        }
+      }
+
+      if (response.body) {
+        const reader = response.body.getReader();
+        const chunks: Buffer[] = [];
+        let total = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (expectedBytes !== undefined && total > expectedBytes) {
+              await reader.cancel().catch(() => {});
+              throw new Error(
+                `FFmpeg archive exceeded pinned size (${expectedBytes} bytes) from ${currentUrl}.`,
+              );
+            }
+            chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (expectedBytes !== undefined && total !== expectedBytes) {
+          throw new Error(
+            `FFmpeg archive size mismatch for ${currentUrl}: expected ${expectedBytes} bytes, received ${total}.`,
+          );
+        }
+        return Buffer.concat(chunks, total);
+      }
+
+      const buf = Buffer.from(await response.arrayBuffer());
+      if (expectedBytes !== undefined && buf.byteLength !== expectedBytes) {
+        throw new Error(
+          `FFmpeg archive size mismatch for ${currentUrl}: expected ${expectedBytes} bytes, received ${buf.byteLength}.`,
+        );
+      }
+      return buf;
     }
     throw new Error(`Exceeded maximum redirect hops (${MAX_REDIRECTS}) downloading ${initialUrl}`);
   } finally {
@@ -356,31 +474,48 @@ export interface EnsureBundledFfmpegResult {
   readonly platformKey: FfmpegPlatformKey;
   readonly destDir: string;
   readonly cached: boolean;
+  readonly verified: boolean;
   readonly paths: Readonly<Partial<Record<FfmpegToolName, string>>>;
 }
 
-function markerContent(
+function parseMarker(text: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const eq = rawLine.indexOf("=");
+    if (eq <= 0) continue;
+    map.set(rawLine.slice(0, eq).trim(), rawLine.slice(eq + 1).trim());
+  }
+  return map;
+}
+
+function formatMarker(
   platformKey: FfmpegPlatformKey,
   layout: FfmpegBundleLayout,
   tools: readonly FfmpegToolName[],
   manifest: Readonly<
     Record<FfmpegPlatformKey, Readonly<Record<FfmpegToolName, FfmpegArtifactSpec>>>
   >,
+  binaryHashes: ReadonlyMap<FfmpegToolName, string>,
+  verified: boolean,
 ): string {
   const sorted = [...new Set(tools)].sort();
   const lines = [
     `version=${FFMPEG_BUNDLE_VERSION}`,
     `platform=${platformKey}`,
     `layout=${layout}`,
-    ...sorted.map((tool) => `${tool}=${manifest[platformKey][tool].sha256}`),
+    `tools=${sorted.join(",")}`,
+    `verified=${verified ? "true" : "false"}`,
+    ...sorted.map((tool) => `archive.${tool}=${manifest[platformKey][tool].sha256}`),
+    ...sorted.map((tool) => `binary.${tool}=${binaryHashes.get(tool) ?? ""}`),
   ];
   return `${lines.join("\n")}\n`;
 }
 
 /**
  * Ensure the pinned pure-GPLv3 FFmpeg (and optionally ffprobe) binaries for the
- * target platform are present in `destDir`, verified by SHA-256, Mach-O arm64
- * slice (macOS), and `-L` non-nonfree check. Uses a shared local archive cache
+ * target platform are present in `destDir`, verified by archive SHA-256,
+ * architecture header (Mach-O arm64 / PE amd64), and staged `-L`/`-version`
+ * pure-GPLv3 probe before atomic publication. Uses a shared local archive cache
  * so multiple products never re-download the same archive.
  */
 export async function ensureBundledFfmpeg(
@@ -392,31 +527,71 @@ export async function ensureBundledFfmpeg(
   if (tools.length === 0) {
     throw new Error("ensureBundledFfmpeg requires at least one tool.");
   }
+  const sortedTools = [...tools].sort();
 
   const manifest = options.manifest ?? FFMPEG_BUNDLE_MANIFEST;
   const destDir = resolve(options.destDir);
   const markerName = layout === "tauri-sidecar" ? "PINNED-FFMPEG" : "PINNED";
   const markerPath = join(destDir, markerName);
-  const expectedMarker = markerContent(platformKey, layout, tools, manifest);
   const paths: Partial<Record<FfmpegToolName, string>> = {};
-  for (const tool of tools) {
+  for (const tool of sortedTools) {
     paths[tool] = join(destDir, bundledBinaryFileName(tool, platformKey, layout));
   }
 
-  // Fast idempotent path: marker matches and every requested binary exists.
+  const hostMatches = `${process.platform}-${process.arch}` === platformKey;
+  const verifyFn =
+    options.verifyBinary ?? (hostMatches ? verifyBundledFfmpegBinary : undefined);
+  const willVerify = verifyFn !== undefined;
+
+  // Fast idempotent path: marker matches version/platform/layout/tools/archive hashes,
+  // binary hashes match on disk, executable bit is intact on POSIX, and native verification
+  // is not missing when running on the matching host.
   try {
-    const existingMarker = await readFile(markerPath, "utf8");
-    if (existingMarker === expectedMarker) {
-      let allPresent = true;
-      for (const tool of tools) {
+    const existingText = await readFile(markerPath, "utf8");
+    const parsed = parseMarker(existingText);
+    const markerVerified = parsed.get("verified") === "true";
+    const metadataMatches =
+      parsed.get("version") === FFMPEG_BUNDLE_VERSION &&
+      parsed.get("platform") === platformKey &&
+      parsed.get("layout") === layout &&
+      parsed.get("tools") === sortedTools.join(",") &&
+      (!willVerify || markerVerified) &&
+      sortedTools.every(
+        (tool) => parsed.get(`archive.${tool}`) === manifest[platformKey][tool].sha256,
+      );
+
+    if (metadataMatches) {
+      let allIntact = true;
+      for (const tool of sortedTools) {
+        const expectedBinHash = parsed.get(`binary.${tool}`);
+        if (!expectedBinHash) {
+          allIntact = false;
+          break;
+        }
         const info = await stat(paths[tool]!).catch(() => null);
         if (!info || !info.isFile() || info.size === 0) {
-          allPresent = false;
+          allIntact = false;
+          break;
+        }
+        if (process.platform !== "win32" && !platformKey.startsWith("win32-") && (info.mode & 0o111) === 0) {
+          allIntact = false;
+          break;
+        }
+        const diskBytes = await readFile(paths[tool]!).catch(() => null);
+        if (!diskBytes || sha256Hex(diskBytes) !== expectedBinHash) {
+          allIntact = false;
           break;
         }
       }
-      if (allPresent) {
-        return { version: FFMPEG_BUNDLE_VERSION, platformKey, destDir, cached: true, paths };
+      if (allIntact) {
+        return {
+          version: FFMPEG_BUNDLE_VERSION,
+          platformKey,
+          destDir,
+          cached: true,
+          verified: markerVerified,
+          paths,
+        };
       }
     }
   } catch {
@@ -427,7 +602,6 @@ export async function ensureBundledFfmpeg(
   await mkdir(destDir, { recursive: true });
   await mkdir(cacheDir, { recursive: true });
 
-  // Deduplicate downloads when multiple tools share one archive (e.g. Windows essentials_build.zip).
   const archiveCache = new Map<string, Buffer>();
   const getVerifiedArchive = async (spec: FfmpegArtifactSpec): Promise<Buffer> => {
     const memo = archiveCache.get(spec.sha256);
@@ -436,7 +610,10 @@ export async function ensureBundledFfmpeg(
     const cachedZipPath = join(cacheDir, `${spec.sha256}.zip`);
     try {
       const cachedBytes = await readFile(cachedZipPath);
-      if (sha256Hex(cachedBytes) === spec.sha256) {
+      if (
+        (spec.bytes === undefined || cachedBytes.byteLength === spec.bytes) &&
+        sha256Hex(cachedBytes) === spec.sha256
+      ) {
         archiveCache.set(spec.sha256, cachedBytes);
         return cachedBytes;
       }
@@ -446,6 +623,7 @@ export async function ensureBundledFfmpeg(
 
     options.log?.(`Downloading FFmpeg ${FFMPEG_BUNDLE_VERSION} (${platformKey}) from ${spec.url}`);
     const downloaded = await downloadHttpsArchive(spec.url, {
+      expectedBytes: spec.bytes,
       timeoutMs: options.timeoutMs,
       fetchImpl: options.fetchImpl,
     });
@@ -460,33 +638,83 @@ export async function ensureBundledFfmpeg(
     return downloaded;
   };
 
-  const hostMatches = `${process.platform}-${process.arch}` === platformKey;
-  const verifyFn =
-    options.verifyBinary ?? (hostMatches ? verifyBundledFfmpegBinary : undefined);
-
-  for (const tool of tools) {
-    const spec = manifest[platformKey][tool];
-    const archiveBytes = await getVerifiedArchive(spec);
-    const binaryBytes = extractZipEntryBySuffix(archiveBytes, spec.entrySuffix);
-    if (platformKey === "darwin-arm64" && !hasMachOArm64Slice(binaryBytes)) {
-      throw new Error(
-        `Extracted ${tool} for darwin-arm64 does not contain a native arm64 Mach-O slice.`,
-      );
-    }
-    const targetPath = paths[tool]!;
-    const mode = platformKey.startsWith("win32-") ? undefined : 0o755;
-    await writeFileAtomic(targetPath, binaryBytes, { knownChanged: true, mode });
-    if (process.platform !== "win32" && mode !== undefined) {
-      await chmod(targetPath, mode);
-    }
-    if (verifyFn) {
-      await verifyFn(targetPath, tool);
-    }
+  if (!willVerify) {
+    options.log?.(
+      `Warning: skipping native FFmpeg -L/-version execution check for cross-target ${platformKey} on ${process.platform}-${process.arch}.`,
+    );
   }
 
-  await writeFileAtomic(markerPath, expectedMarker, { knownChanged: true });
-  options.log?.(`FFmpeg ${FFMPEG_BUNDLE_VERSION} (${tools.join(", ")}) ready in ${destDir}`);
-  return { version: FFMPEG_BUNDLE_VERSION, platformKey, destDir, cached: false, paths };
+  // Stage, validate architecture, and run native license/version probes BEFORE publishing
+  // any binary into its final path so a rejected binary can never remain installed.
+  const stagedFiles: Array<{ tool: FfmpegToolName; stagedPath: string; targetPath: string }> = [];
+  const binaryHashes = new Map<FfmpegToolName, string>();
+  const mode = platformKey.startsWith("win32-") ? undefined : 0o755;
+
+  try {
+    for (const tool of sortedTools) {
+      const spec = manifest[platformKey][tool];
+      const archiveBytes = await getVerifiedArchive(spec);
+      const binaryBytes = extractZipEntryBySuffix(archiveBytes, spec.entrySuffix);
+      if (platformKey === "darwin-arm64" && !hasMachOArm64Slice(binaryBytes)) {
+        throw new Error(
+          `Extracted ${tool} for darwin-arm64 does not contain a valid native arm64 Mach-O slice.`,
+        );
+      }
+      if (platformKey === "win32-x64" && !hasPeAmd64Header(binaryBytes)) {
+        throw new Error(
+          `Extracted ${tool} for win32-x64 does not contain a valid Windows x64 PE header.`,
+        );
+      }
+
+      const targetPath = paths[tool]!;
+      const stagedPath = tempPathFor(targetPath);
+      const handle = await open(stagedPath, "wx", mode ?? 0o600);
+      try {
+        await handle.writeFile(binaryBytes);
+        if (process.platform !== "win32" && mode !== undefined) {
+          await handle.chmod(mode);
+        }
+        await handle.sync().catch(() => {});
+      } finally {
+        await handle.close();
+      }
+      stagedFiles.push({ tool, stagedPath, targetPath });
+
+      if (verifyFn) {
+        await verifyFn(stagedPath, tool);
+      }
+      binaryHashes.set(tool, sha256Hex(binaryBytes));
+    }
+
+    // All tools passed verification; atomically publish every binary and then write PINNED.
+    for (const entry of stagedFiles) {
+      await renameWithRetry(entry.stagedPath, entry.targetPath);
+    }
+    const nextMarker = formatMarker(
+      platformKey,
+      layout,
+      sortedTools,
+      manifest,
+      binaryHashes,
+      willVerify,
+    );
+    await writeFileAtomic(markerPath, nextMarker, { knownChanged: true });
+  } catch (error: unknown) {
+    for (const entry of stagedFiles) {
+      await rm(entry.stagedPath, { force: true }).catch(() => {});
+    }
+    throw error;
+  }
+
+  options.log?.(`FFmpeg ${FFMPEG_BUNDLE_VERSION} (${sortedTools.join(", ")}) ready in ${destDir}`);
+  return {
+    version: FFMPEG_BUNDLE_VERSION,
+    platformKey,
+    destDir,
+    cached: false,
+    verified: willVerify,
+    paths,
+  };
 }
 
 export interface ResolveBundledFfmpegOptions {

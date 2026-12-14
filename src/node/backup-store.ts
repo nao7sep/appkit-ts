@@ -6,14 +6,13 @@ import {
   open,
   readdir,
   readFile,
-  rename,
   rm,
   type FileHandle,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sanitizeSecrets } from "../core/credentials.js";
 import { utcStamp } from "../core/time.js";
-import { tempPathFor } from "./atomic-file.js";
+import { renameWithRetry, tempPathFor } from "./atomic-file.js";
 import { claimUniqueSessionFile } from "./logger.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
@@ -94,7 +93,7 @@ async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> 
     await flushHandle(handle);
     await handle.close();
     handle = null;
-    await rename(tempPath, destination);
+    await renameWithRetry(tempPath, destination);
     created = false;
   } finally {
     if (handle !== null) {
@@ -149,7 +148,7 @@ async function storeBlobFromHandle(
     const blobExisted = await blobExists(blobsDir, sha256);
     if (!blobExisted) {
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-      await rename(stagingPath, destination);
+      await renameWithRetry(stagingPath, destination);
       created = false;
     }
 

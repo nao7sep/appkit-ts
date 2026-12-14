@@ -1,4 +1,4 @@
-import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -13,7 +13,9 @@ import {
   ensureBundledFfmpeg,
   extractZipEntryBySuffix,
   hasMachOArm64Slice,
+  hasPeAmd64Header,
   renameWithRetry,
+  renameWithRetrySync,
   resolveBundledFfmpegBinary,
   sha256Hex,
   standardBundledFfmpegSearchDirs,
@@ -37,7 +39,12 @@ afterEach(async () => {
 
 /** Build a minimal valid ZIP archive with stored (0) or deflated (8) entries. */
 function buildTestZip(
-  entries: readonly { name: string; content: Buffer; method?: 0 | 8 }[],
+  entries: readonly {
+    name: string;
+    content: Buffer;
+    method?: 0 | 8;
+    symlink?: boolean;
+  }[],
 ): Buffer {
   const localParts: Buffer[] = [];
   const cdParts: Buffer[] = [];
@@ -61,12 +68,15 @@ function buildTestZip(
 
     const cd = Buffer.alloc(46 + nameBuf.length);
     cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(entry.symlink ? (3 << 8) | 20 : 20, 4);
     cd.writeUInt16LE(20, 6);
     cd.writeUInt16LE(method, 10);
     cd.writeUInt32LE(dataBuf.length, 20);
     cd.writeUInt32LE(entry.content.length, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
+    if (entry.symlink) {
+      cd.writeUInt32LE((0o120777 << 16) >>> 0, 38);
+    }
     cd.writeUInt32LE(offset, 42);
     nameBuf.copy(cd, 46);
     cdParts.push(cd);
@@ -86,18 +96,29 @@ function buildTestZip(
 }
 
 function fakeMachOArm64(extra = ""): Buffer {
-  const buf = Buffer.alloc(16 + extra.length);
+  const buf = Buffer.alloc(32 + extra.length);
   // Little-endian 64-bit Mach-O magic (0xfeedfacf stored LE => 0xcffaedfe BE)
   buf.writeUInt32BE(0xcffaedfe, 0);
   buf.writeUInt32LE(0x0100000c, 4); // CPU_TYPE_ARM64
-  buf.write(extra, 16, "utf8");
+  buf.write(extra, 32, "utf8");
   return buf;
 }
 
 function fakeMachOX64(): Buffer {
-  const buf = Buffer.alloc(16);
+  const buf = Buffer.alloc(32);
   buf.writeUInt32BE(0xcffaedfe, 0);
   buf.writeUInt32LE(0x01000007, 4); // CPU_TYPE_X86_64
+  return buf;
+}
+
+function fakePeAmd64(extra = ""): Buffer {
+  const buf = Buffer.alloc(128 + extra.length);
+  buf[0] = 0x4d; // M
+  buf[1] = 0x5a; // Z
+  buf.writeUInt32LE(64, 60); // e_lfanew
+  buf.write("PE\0\0", 64, "ascii");
+  buf.writeUInt16LE(0x8664, 68); // IMAGE_FILE_MACHINE_AMD64
+  buf.write(extra, 128, "utf8");
   return buf;
 }
 
@@ -115,17 +136,21 @@ describe("ffmpeg-bundle", () => {
     );
   });
 
-  it("checks Mach-O ARM64 slice and rejects x86_64-only binaries", () => {
+  it("checks Mach-O ARM64 and PE AMD64 executable headers strictly", () => {
     expect(hasMachOArm64Slice(fakeMachOArm64())).toBe(true);
+    expect(hasMachOArm64Slice(fakeMachOArm64().subarray(0, 8))).toBe(false);
     expect(hasMachOArm64Slice(fakeMachOX64())).toBe(false);
     expect(hasMachOArm64Slice(Buffer.from("not-a-macho"))).toBe(false);
+
+    expect(hasPeAmd64Header(fakePeAmd64())).toBe(true);
+    expect(hasPeAmd64Header(Buffer.from("MZshort"))).toBe(false);
   });
 
-  it("rejects nonfree FFmpeg license banners and accepts pure GPLv3", () => {
+  it("requires positive GPLv3 evidence and rejects nonfree or LGPL/empty banners", () => {
     expect(() =>
       assertPureGplFfmpegOutput(
         "ffmpeg",
-        "ffmpeg is free software; you can redistribute it under GPL v3",
+        "ffmpeg is free software; you can redistribute it under the GNU General Public License as published by the Free Software Foundation; either version 3",
         "configuration: --enable-gpl --enable-version3",
       ),
     ).not.toThrow();
@@ -137,26 +162,86 @@ describe("ffmpeg-bundle", () => {
         "configuration: --enable-gpl --enable-nonfree",
       ),
     ).toThrow(/nonfree/i);
+
+    expect(() => assertPureGplFfmpegOutput("ffmpeg", "", "")).toThrow(/GPLv3/);
+    expect(() =>
+      assertPureGplFfmpegOutput("ffmpeg", "LGPL 2.1", "configuration: --enable-shared"),
+    ).toThrow(/GPLv3/);
   });
 
-  it("extracts stored and deflated ZIP entries safely and ignores traversal paths", () => {
+  it("extracts stored and deflated ZIP entries safely and ignores traversal/symlink entries", () => {
     const zip = buildTestZip([
       { name: "../evil/ffmpeg", content: Buffer.from("bad"), method: 0 },
+      { name: "link/bin/ffmpeg.exe", content: Buffer.from("/etc/passwd"), method: 0, symlink: true },
       { name: "ffmpeg-9.1-essentials/bin/ffmpeg.exe", content: Buffer.from("good-win"), method: 8 },
     ]);
     expect(extractZipEntryBySuffix(zip, "bin/ffmpeg.exe").toString("utf8")).toBe("good-win");
     expect(() => extractZipEntryBySuffix(zip, "ffmpeg")).toThrow(/does not contain/);
+    expect(() => extractZipEntryBySuffix(Buffer.from("tiny"), "ffmpeg")).toThrow(/Invalid ZIP/);
   });
 
-  it("refuses HTTP downgrades during redirect chains", async () => {
-    const fakeFetch: typeof fetch = async () =>
+  it("refuses HTTP downgrades and enforces pinned archive size during download", async () => {
+    const fakeRedirect: typeof fetch = async () =>
       new Response(null, { status: 302, headers: { location: "http://insecure.example/ffmpeg.zip" } });
     await expect(
-      downloadHttpsArchive("https://example.com/start", { fetchImpl: fakeFetch }),
+      downloadHttpsArchive("https://example.com/start", { fetchImpl: fakeRedirect }),
     ).rejects.toThrow(/Refused redirect away from HTTPS/);
+
+    const fakeOversized: typeof fetch = async () =>
+      new Response(new Uint8Array(64), { status: 200 });
+    await expect(
+      downloadHttpsArchive("https://example.com/big.zip", {
+        expectedBytes: 16,
+        fetchImpl: fakeOversized,
+      }),
+    ).rejects.toThrow(/exceeded pinned size|size mismatch/i);
   });
 
-  it("downloads, verifies SHA-256, caches, extracts, verifies nonfree, and skips when pinned", async () => {
+  it("verifies staged binaries before publication so a rejected binary is never installed", async () => {
+    const root = await makeTempDir();
+    const destDir = join(root, "vendor", "ffmpeg");
+    const cacheDir = join(root, "cache");
+    const payload = fakeMachOArm64("bad-nonfree");
+    const zip = buildTestZip([{ name: "ffmpeg", content: payload }]);
+    const manifest = {
+      "darwin-arm64": {
+        ffmpeg: {
+          ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
+          url: "https://example.test/ffmpeg.zip",
+          sha256: sha256Hex(zip),
+          bytes: zip.byteLength,
+        },
+        ffprobe: FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
+      },
+      "win32-x64": FFMPEG_BUNDLE_MANIFEST["win32-x64"],
+    };
+
+    const fakeFetch: typeof fetch = async () =>
+      new Response(new Uint8Array(zip), { status: 200 });
+
+    await expect(
+      ensureBundledFfmpeg({
+        destDir,
+        cacheDir,
+        platformKey: "darwin-arm64",
+        tools: ["ffmpeg"],
+        manifest,
+        fetchImpl: fakeFetch,
+        verifyBinary: async () => {
+          throw new Error("Refusing bundled ffmpeg: nonfree");
+        },
+      }),
+    ).rejects.toThrow(/nonfree/);
+
+    expect(() =>
+      resolveBundledFfmpegBinary("ffmpeg", {
+        searchDirs: [destDir],
+        platform: "darwin",
+      }),
+    ).toThrow(/not found/);
+  });
+
+  it("downloads, verifies SHA-256, caches, detects tampered binaries, and skips when pinned", async () => {
     const root = await makeTempDir();
     const destDir = join(root, "vendor", "ffmpeg");
     const cacheDir = join(root, "cache");
@@ -172,11 +257,13 @@ describe("ffmpeg-bundle", () => {
           ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
           url: "https://example.test/ffmpeg.zip",
           sha256: sha256Hex(ffmpegZip),
+          bytes: ffmpegZip.byteLength,
         },
         ffprobe: {
           ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
           url: "https://example.test/ffprobe.zip",
           sha256: sha256Hex(ffprobeZip),
+          bytes: ffprobeZip.byteLength,
         },
       },
       "win32-x64": FFMPEG_BUNDLE_MANIFEST["win32-x64"],
@@ -208,6 +295,7 @@ describe("ffmpeg-bundle", () => {
       },
     });
     expect(first.cached).toBe(false);
+    expect(first.verified).toBe(true);
     expect(fetchCount).toBe(2);
     expect(verified).toEqual(["ffmpeg", "ffprobe"]);
     expect((await readFile(first.paths.ffmpeg!)).equals(ffmpegPayload)).toBe(true);
@@ -228,19 +316,20 @@ describe("ffmpeg-bundle", () => {
     expect(second.cached).toBe(true);
     expect(fetchCount).toBe(2);
 
-    // A second product directory reuses the shared archive cache with zero extra downloads.
-    const destDir2 = join(root, "other-app", "ffmpeg");
-    const third = await ensureBundledFfmpeg({
-      destDir: destDir2,
+    // Modifying an installed binary invalidates the cache hit and restores it from archive cache.
+    await writeFile(first.paths.ffmpeg!, Buffer.from("tampered"));
+    const repaired = await ensureBundledFfmpeg({
+      destDir,
       cacheDir,
       platformKey: "darwin-arm64",
-      tools: ["ffmpeg"],
+      tools: ["ffmpeg", "ffprobe"],
       manifest: testManifest,
       fetchImpl: fakeFetch,
       verifyBinary: async () => {},
     });
-    expect(third.cached).toBe(false);
+    expect(repaired.cached).toBe(false);
     expect(fetchCount).toBe(2);
+    expect((await readFile(first.paths.ffmpeg!)).equals(ffmpegPayload)).toBe(true);
 
     // Runtime resolver finds the bundled binary deterministically.
     const resolved = resolveBundledFfmpegBinary("ffmpeg", {
@@ -262,6 +351,16 @@ describe("ffmpeg-bundle", () => {
         cacheDir: join(root, "cache"),
         platformKey: "darwin-arm64",
         tools: ["ffmpeg"],
+        manifest: {
+          "darwin-arm64": {
+            ffmpeg: {
+              ...FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffmpeg,
+              bytes: zip.byteLength,
+            },
+            ffprobe: FFMPEG_BUNDLE_MANIFEST["darwin-arm64"].ffprobe,
+          },
+          "win32-x64": FFMPEG_BUNDLE_MANIFEST["win32-x64"],
+        },
         fetchImpl: fakeFetch,
         verifyBinary: async () => {},
       }),
@@ -270,7 +369,7 @@ describe("ffmpeg-bundle", () => {
 });
 
 describe("node enhancements (renameWithRetry, tightenOpenFilePermissions, logger extensions)", () => {
-  it("retries transient Windows rename errors and succeeds", async () => {
+  it("retries transient Windows rename errors and rethrows after max attempts", async () => {
     let attempts = 0;
     await renameWithRetry("a", "b", {
       platform: "win32",
@@ -284,6 +383,20 @@ describe("node enhancements (renameWithRetry, tightenOpenFilePermissions, logger
       }) as typeof import("node:fs/promises").rename,
     });
     expect(attempts).toBe(3);
+
+    let syncAttempts = 0;
+    expect(() =>
+      renameWithRetrySync("a", "b", {
+        platform: "win32",
+        renameImpl: (() => {
+          syncAttempts += 1;
+          const err = new Error("locked") as NodeJS.ErrnoException;
+          err.code = "EPERM";
+          throw err;
+        }) as typeof import("node:fs").renameSync,
+      }),
+    ).toThrow(/locked/);
+    expect(syncAttempts).toBe(5);
   });
 
   it("tightens loose POSIX permissions on an already-open FileHandle", async () => {
@@ -302,17 +415,21 @@ describe("node enhancements (renameWithRetry, tightenOpenFilePermissions, logger
     }
   });
 
-  it("supports fixed logFile, debugEnabled=false, onLog hook, and flush()", async () => {
+  it("isolates throwing onLog hooks, ignores blank logFile, and tightens existing logFile mode", async () => {
     const root = await makeTempDir();
     const logFile = join(root, "logs", "custom.jsonl");
     const entries: Record<string, unknown>[] = [];
     const logger = createSessionLogger({
       logFile,
       debugEnabled: false,
-      onLog: (entry) => entries.push(entry),
+      onLog: (entry) => {
+        entries.push(entry);
+        throw new Error("hook exploded");
+      },
     });
     logger.maskSecret("super-secret-value");
     expect(logger.getSecrets()).toEqual(["super-secret-value"]);
+    expect(logger.logFilePath()).toBe(logFile);
     await logger.debug("test.debug", "ignored");
     await logger.info("test.info", "contains super-secret-value");
     await logger.flush();
@@ -323,5 +440,25 @@ describe("node enhancements (renameWithRetry, tightenOpenFilePermissions, logger
     expect(disk).toContain("test.info");
     expect(disk).not.toContain("super-secret-value");
     await logger.close();
+
+    // Existing permissive log file is tightened to 0o600 on POSIX.
+    if (process.platform !== "win32") {
+      await chmod(logFile, 0o644);
+      const logger2 = createSessionLogger({ logFile });
+      await logger2.info("test.tighten", "hello");
+      await logger2.close();
+      const info = await stat(logFile);
+      expect(info.mode & 0o777).toBe(0o600);
+    }
+
+    // Blank logFile falls back to stderr without writing to ".".
+    const stderrLines: string[] = [];
+    const stderrLogger = createSessionLogger({
+      logFile: "   ",
+      writeStderr: (line) => stderrLines.push(line),
+    });
+    expect(stderrLogger.logFilePath()).toBeNull();
+    await stderrLogger.info("test.stderr", "ok");
+    expect(stderrLines).toHaveLength(1);
   });
 });

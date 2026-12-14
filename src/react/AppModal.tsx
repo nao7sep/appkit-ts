@@ -296,7 +296,7 @@ export function AppModal({
     flex: 1,
     minHeight: 0,
     overflowY: "auto" as const,
-    padding: "1rem 1.25rem",
+    padding: titleHidden ? "0.25rem 1.25rem 1rem" : "1rem 1.25rem",
     display: "flex",
     flexDirection: "column" as const,
   };
@@ -344,7 +344,7 @@ export function AppModal({
                 : "1px solid var(--mantine-color-default-border)",
           }}
         >
-          <Modal.Title>
+          <Modal.Title style={{ fontWeight: 600 }}>
             {titleHidden ? <VisuallyHidden>{title}</VisuallyHidden> : title}
           </Modal.Title>
           {showCloseButton ? (

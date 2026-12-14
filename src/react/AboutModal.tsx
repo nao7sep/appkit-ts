@@ -272,7 +272,7 @@ export function AboutModal({
       closeButtonLabel={labels.closeButtonLabel ?? labels.closeLabel}
       fallbackFocus={fallbackFocus}
       footer={
-        <Button variant="default" data-autofocus onClick={onClose}>
+        <Button variant="default" size="sm" data-autofocus onClick={onClose}>
           {labels.closeLabel}
         </Button>
       }

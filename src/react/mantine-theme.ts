@@ -17,14 +17,14 @@ export const DEFAULT_MONO_FONT_FAMILY =
  * High-contrast dark-mode neutral scale (`dark[0..9]`) replacing Mantine's
  * low-contrast gray-on-gray defaults (`#c9c9c9` on `#242424`) with near-white
  * ink (`#f5f5f7`) on a crisp near-black body (`#161618`) and clear control
- * surfaces (`#222226`) and borders (`#43434d`).
+ * surfaces (`#222226`) and borders (`#595966`).
  */
 export const APP_DARK_COLORS: MantineColorsTuple = [
   "#f5f5f7",
   "#d4d4dc",
   "#b8b8c2",
   "#9a9aa6",
-  "#43434d",
+  "#595966",
   "#2c2c32",
   "#222226",
   "#161618",
@@ -84,6 +84,9 @@ export function createAppMantineTheme(
             flexShrink: 0,
             borderBottom: "1px solid var(--mantine-color-default-border)",
           },
+          title: {
+            fontWeight: 600,
+          },
           body: {
             flex: 1,
             minHeight: 0,
@@ -122,7 +125,7 @@ export function createAppCssVariablesResolver(
       "--mantine-color-dimmed": theme.colors.gray[7],
       "--mantine-color-placeholder": "#5c636a",
       "--mantine-color-disabled-color": "#6c757d",
-      "--mantine-color-default-border": "#b8c0c8",
+      "--mantine-color-default-border": "#949ea8",
       "--mantine-color-error": "#c92a2a",
       "--mantine-color-red-filled": "#c92a2a",
       "--mantine-color-red-filled-hover": "#a61e1e",
@@ -146,6 +149,7 @@ export function createAppCssVariablesResolver(
       "--mantine-color-dimmed": "#b8b8c2",
       "--mantine-color-placeholder": "#9a9aa6",
       "--mantine-color-disabled-color": "#787882",
+      "--mantine-color-default-border": "#595966",
       "--mantine-color-error": "#ff6b6b",
       "--mantine-color-red-filled": "#c92a2a",
       "--mantine-color-red-filled-hover": "#a61e1e",

@@ -1,12 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FFMPEG_BUNDLE_MANIFEST,
   FFMPEG_BUNDLE_VERSION,
   currentFfmpegPlatformKey,
+  ensureBundledFfmpeg,
   resolveBundledFfmpegBinary,
+  sha256Hex,
   standardBundledFfmpegSearchDirs,
 } from "../../src/node/index.js";
 
@@ -72,5 +74,50 @@ describe("ffmpeg-bundle", () => {
         platform: "darwin",
       }),
     ).toThrow(/not found/);
+  });
+
+  it("supports offline sidecar-stamp fast-path for unpinned binaries and rejects SHA-256 mismatches", async () => {
+    const root = await makeTempDir();
+    const destDir = join(root, "vendor", "ffmpeg");
+    await mkdir(destDir, { recursive: true });
+
+    const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    const origArch = Object.getOwnPropertyDescriptor(process, "arch");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    try {
+      Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+      Object.defineProperty(process, "arch", { value: "x64", configurable: true });
+
+      const dummyBytes = Buffer.from("fake-ffmpeg-exe");
+      await writeFile(join(destDir, "ffmpeg.exe"), dummyBytes);
+      await writeFile(
+        join(destDir, ".ffmpeg-bundle.json"),
+        JSON.stringify({
+          "ffmpeg.exe": {
+            archiveSha256: FFMPEG_BUNDLE_MANIFEST["win32-x64"].ffmpeg.sha256,
+            binarySha256: sha256Hex(dummyBytes),
+          },
+        }),
+        "utf8",
+      );
+
+      fetchSpy.mockRejectedValue(new Error("network should not be called on cache hit"));
+      const cached = await ensureBundledFfmpeg({ destDir, tools: ["ffmpeg"] });
+      expect(cached.cached).toBe(true);
+      expect(cached.paths.ffmpeg).toBe(join(destDir, "ffmpeg.exe"));
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Tampering on disk invalidates the stamp and rejects a mismatched downloaded archive.
+      await writeFile(join(destDir, "ffmpeg.exe"), Buffer.from("tampered"));
+      fetchSpy.mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+      await expect(ensureBundledFfmpeg({ destDir, tools: ["ffmpeg"] })).rejects.toThrow(
+        /SHA-256 mismatch/,
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      if (origPlatform) Object.defineProperty(process, "platform", origPlatform);
+      if (origArch) Object.defineProperty(process, "arch", origArch);
+    }
   });
 });

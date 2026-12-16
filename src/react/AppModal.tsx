@@ -8,27 +8,30 @@ import {
 } from "react";
 import { installWebkitImeEscapeGuard } from "./ime.js";
 
+interface OpenModalEntry {
+  readonly id: symbol;
+  zIndex: number;
+}
+
+const openModals: OpenModalEntry[] = [];
+
+function isTopModal(id: symbol): boolean {
+  if (openModals.length <= 1) return true;
+  let top = openModals[0]!;
+  for (let i = 1; i < openModals.length; i += 1) {
+    const candidate = openModals[i]!;
+    if (candidate.zIndex >= top.zIndex) {
+      top = candidate;
+    }
+  }
+  return top.id === id;
+}
+
 function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected) return false;
   if (el.closest('[aria-hidden="true"], [inert]')) return false;
   if ((el as HTMLButtonElement).disabled) return false;
   return true;
-}
-
-function isTopDialog(el: HTMLElement | null): boolean {
-  if (!el) return true;
-  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'));
-  if (dialogs.length <= 1) return true;
-  let top = dialogs[0]!;
-  let topZ = Number(top.dataset.modalZ ?? 200);
-  for (let i = 1; i < dialogs.length; i += 1) {
-    const z = Number(dialogs[i]!.dataset.modalZ ?? 200);
-    if (z >= topZ) {
-      top = dialogs[i]!;
-      topZ = z;
-    }
-  }
-  return top === el;
 }
 
 export interface AppModalProps {
@@ -77,6 +80,18 @@ export function AppModal({
   fallbackFocus,
   zIndex,
 }: AppModalProps) {
+  const modalIdRef = useRef<symbol | null>(null);
+  if (modalIdRef.current === null) {
+    modalIdRef.current = Symbol("AppModal");
+  }
+  const modalId = modalIdRef.current;
+  const effectiveZIndex = zIndex ?? 200;
+
+  const entryRef = useRef<OpenModalEntry | null>(null);
+  if (entryRef.current !== null) {
+    entryRef.current.zIndex = effectiveZIndex;
+  }
+
   const contentRef = useRef<HTMLElement | null>(null);
   const describedByIdRef = useRef(describedById);
   describedByIdRef.current = describedById;
@@ -87,6 +102,8 @@ export function AppModal({
     }
   }, []);
 
+  const openedRef = useRef(opened);
+  openedRef.current = opened;
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -101,21 +118,13 @@ export function AppModal({
     wasOpenRef.current = false;
   }
 
-  // Mantine's ModalBaseContent sets `aria-describedby` after `{...others}`, so
-  // keep a custom `describedById` applied directly on the dialog node.
+  // Register capture-phase IME and Escape-repeat guards once on mount in a
+  // layout effect so they always run ahead of Mantine ModalBase's capture
+  // Escape listener (which Mantine registers once on mount via useEffect).
   useLayoutEffect(() => {
-    const node = contentRef.current;
-    if (!node || !describedById) return;
-    node.setAttribute("aria-describedby", describedById);
-  }, [opened, describedById]);
-
-  // Register capture-phase IME and Escape-repeat guards in layout effect so
-  // they run ahead of Mantine's `useEffect`-registered capture Escape listener.
-  useLayoutEffect(() => {
-    if (!opened) return;
     const uninstallImeGuard = installWebkitImeEscapeGuard();
     const stopRepeatEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && event.repeat) {
+      if (openedRef.current && event.key === "Escape" && event.repeat) {
         event.stopImmediatePropagation();
       }
     };
@@ -124,16 +133,36 @@ export function AppModal({
       uninstallImeGuard();
       window.removeEventListener("keydown", stopRepeatEscape, true);
     };
-  }, [opened]);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!opened) return;
+    const entry: OpenModalEntry = { id: modalId, zIndex: effectiveZIndex };
+    entryRef.current = entry;
+    openModals.push(entry);
+    return () => {
+      entryRef.current = null;
+      const idx = openModals.indexOf(entry);
+      if (idx >= 0) openModals.splice(idx, 1);
+    };
+  }, [opened, modalId]);
+
+  // Mantine's ModalBaseContent sets `aria-describedby` after `{...others}`, so
+  // keep a custom `describedById` applied directly on the dialog node.
+  useLayoutEffect(() => {
+    const node = contentRef.current;
+    if (!node || !describedById) return;
+    node.setAttribute("aria-describedby", describedById);
+  }, [opened, describedById]);
 
   // Fallback focus restoration after Mantine's native `returnFocus` (10ms) for
   // unmounted modals or openers that were removed from the DOM while open.
   useEffect(() => {
+    if (!opened) return;
     if (restoreTimerRef.current !== null) {
       clearTimeout(restoreTimerRef.current);
       restoreTimerRef.current = null;
     }
-    if (!opened) return;
     return () => {
       const capturedOpener = openerRef.current;
       restoreTimerRef.current = setTimeout(() => {
@@ -152,7 +181,7 @@ export function AppModal({
   }, [opened]);
 
   const handleRequestClose = (): void => {
-    if (closeDisabled || !isTopDialog(contentRef.current)) return;
+    if (closeDisabled || !isTopModal(modalId)) return;
     onClose();
   };
 
@@ -162,6 +191,7 @@ export function AppModal({
     <Modal.Root
       opened={opened}
       onClose={handleRequestClose}
+      closeOnClickOutside={false}
       closeOnEscape={!closeDisabled}
       returnFocus
       size={`min(85vw, ${widthCap}px)`}
@@ -172,7 +202,6 @@ export function AppModal({
       <Modal.Content
         ref={setContentNode}
         aria-busy={closeDisabled || undefined}
-        data-modal-z={zIndex ?? 200}
       >
         <Modal.Header
           style={{

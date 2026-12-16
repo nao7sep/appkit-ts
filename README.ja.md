@@ -11,7 +11,7 @@
 | インポートパス | 実行環境 | 任意ピア依存関係 | 主な内容 |
 | --- | --- | --- | --- |
 | `appkit-ts/core` | 任意の JS ランタイム（DOM・Node・Electron・外部依存なし） | なし | ファイルヘッダー（`<owner>/<kind>@<version>`）、Unicode テキスト整形・書記素単位の省略、`ai-models@1` カタログ解決、認証情報マスクとエラー直列化、UTC／タイムゾーンユーティリティ、複合ナビゲーション・ズーム／ショートカット補助 |
-| `appkit-ts/i18n` | 任意の JS ランタイム（DOM・Node・Electron なし） | `i18next` | 10 言語レジストリ、`flattenCatalogue`、`Message`／`Identifier` ビルダー、独立した `i18next`＋`Intl` 翻訳器（`parts()`／`segments()` 対応） |
+| `appkit-ts/i18n` | 任意の JS ランタイム（DOM・Node・Electron なし） | `i18next` | 10 言語レジストリ、`Message`／`Identifier` ビルダー、独立した `i18next`＋`Intl` 翻訳器（`parts()` 対応） |
 | `appkit-ts/counts` | 任意の JS ランタイム（DOM・Node・Electron なし） | `twitter-text` | 単語数・文字数カウント（分かち書きのない言語での `"unclear"` 判定を含む）と X・Bluesky・Threads の投稿長カウント |
 | `appkit-ts/react` | ブラウザ／レンダラー | `react`, `react-dom`, `@mantine/core`, `@mantine/hooks` | Mantine テーマ基準・CSS 変数リゾルバー、`AppModal`、`AboutModal`、IME 変換ガード、`OperationResult`、`RootErrorBoundary`、`ShortPath`、`WholeNumberInput`、外部ドロップガード、`rich()` レンダラー |
 | `appkit-ts/node` | Node.js（組み込みモジュールのみ、Electron なし） | なし | ストレージルート解決と `0o700` 保護、リトライ対応アトミック書き込み（`writeFileAtomic`、`renameWithRetry`、一時ファイル掃除）、純 GPLv3 FFmpeg／ffprobe バンドラーと `appkit-fetch-ffmpeg` CLI、JSONL セッションロガー、内容アドレス指定バックアップストア、難読化 `api-keys.json` コーデック／ストア |

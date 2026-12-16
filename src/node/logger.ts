@@ -96,7 +96,6 @@ export function createSessionLogger(
 
   const secrets = new Set<string>();
   let resolvedFilePath: string | null = fixedLogFile;
-  let ensuredFixedLogFile = false;
   let warnedWriteFailure = false;
   let warnedPermissionFailure = false;
   let closed = false;
@@ -105,6 +104,14 @@ export function createSessionLogger(
 
   function activeSecrets(): string[] {
     return [...secrets];
+  }
+
+  function safeMaskMessage(text: string, extraSecrets: readonly string[]): string {
+    try {
+      return maskMessage(text, extraSecrets);
+    } catch {
+      return maskCredentials(text, extraSecrets);
+    }
   }
 
   function serializeRecord(
@@ -146,14 +153,18 @@ export function createSessionLogger(
         event: "log.serialization_failed",
         message: "Log event data could not be serialized.",
         originalEvent: event,
-        reason: maskCredentials(rawReason, extraSecrets),
+        reason: safeMaskMessage(rawReason, extraSecrets),
       };
       line = JSON.stringify(fallback);
       record = fallback;
     }
 
     if (!abandoned && onLog) {
-      onLog(record);
+      try {
+        void Promise.resolve(onLog(record)).catch(() => {});
+      } catch {
+        // Never let an observer hook drop or break diagnostic log delivery.
+      }
     }
     return line;
   }
@@ -170,7 +181,7 @@ export function createSessionLogger(
       if (abandoned) return;
 
       try {
-        if (fixedLogFile !== null && !ensuredFixedLogFile) {
+        if (fixedLogFile !== null) {
           await mkdir(dirname(fixedLogFile), { recursive: true, mode: 0o700 });
           const handle = await open(fixedLogFile, "a", 0o600);
           let permissionWarning: string | null = null;
@@ -178,7 +189,6 @@ export function createSessionLogger(
             permissionWarning = await tightenHandlePermissions(handle, 0o600, "log file");
             if (permissionWarning === null) {
               await handle.writeFile(`${line}\n`, "utf8");
-              ensuredFixedLogFile = true;
             }
           } finally {
             await handle.close().catch(() => {});
@@ -193,7 +203,7 @@ export function createSessionLogger(
                   event: "log.write_failed",
                   message:
                     "Failed to restrict log file permissions; falling back to stderr for failed entries.",
-                  reason: maskCredentials(permissionWarning, activeSecrets()),
+                  reason: safeMaskMessage(permissionWarning, activeSecrets()),
                 }),
               );
             }
@@ -221,7 +231,7 @@ export function createSessionLogger(
               level: "warn",
               event: "log.write_failed",
               message: "Failed to write log entry to disk; falling back to stderr for failed entries.",
-              reason: maskCredentials(rawReason, activeSecrets()),
+              reason: safeMaskMessage(rawReason, activeSecrets()),
             }),
           );
         }

@@ -166,7 +166,13 @@ export function AboutModal({
       setFailures({});
     }
     return clearCopyTimer;
-  }, [opened, resolvedEmail]);
+  }, [opened]);
+
+  useEffect(() => {
+    clearCopyTimer();
+    setEmailCopied(false);
+    clearFailure("copy");
+  }, [resolvedEmail]);
 
   const handleOpenLink = async (key: LinkKey, url: string): Promise<void> => {
     clearFailure(key);

@@ -72,7 +72,67 @@ describe("react/AppModal", () => {
     expect(closeFirst).not.toHaveBeenCalled();
   });
 
-  it("restores opener focus on close in React StrictMode and uses fallbackFocus when opener is removed", async () => {
+  it("blocks Escape repeat and IME Escape even when mounted closed then opened", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AppModal opened={false} onClose={onClose} title="Deferred">
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    rerender(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={onClose} title="Deferred">
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape", repeat: true });
+    const imeEvent = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    Object.defineProperty(imeEvent, "keyCode", { value: 229 });
+    window.dispatchEvent(imeEvent);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the most recently opened equal-zIndex sibling modal first regardless of JSX order", () => {
+    const closeEarlierInJsx = vi.fn();
+    const closeLaterInJsx = vi.fn();
+
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AppModal opened={false} onClose={closeEarlierInJsx} title="Earlier JSX">
+          <p>A</p>
+        </AppModal>
+        <AppModal opened onClose={closeLaterInJsx} title="Later JSX">
+          <p>B</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    // Now open the earlier-in-JSX modal second: it must win Escape over the first-opened sibling.
+    rerender(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={closeEarlierInJsx} title="Earlier JSX">
+          <p>A</p>
+        </AppModal>
+        <AppModal opened onClose={closeLaterInJsx} title="Later JSX">
+          <p>B</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(closeEarlierInJsx).toHaveBeenCalledTimes(1);
+    expect(closeLaterInJsx).not.toHaveBeenCalled();
+  });
+
+  it("restores opener focus on close in React StrictMode and uses fallbackFocus on controlled close and unmount", async () => {
     function Harness() {
       const [opened, setOpened] = useState(false);
       return (
@@ -104,7 +164,7 @@ describe("react/AppModal", () => {
     await waitForFocusReturn();
     expect(document.activeElement).toBe(trigger);
 
-    // Unmounting while open with a detached opener falls back to fallbackFocus.
+    // Controlled close (opened: true -> false) with a detached opener falls back to fallbackFocus.
     const fallback = document.createElement("button");
     fallback.textContent = "Fallback";
     document.body.appendChild(fallback);
@@ -112,6 +172,31 @@ describe("react/AppModal", () => {
     transient.textContent = "Transient";
     document.body.appendChild(transient);
     transient.focus();
+
+    const controlled = render(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={() => {}} title="Controlled" fallbackFocus={() => fallback}>
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    transient.remove();
+    controlled.rerender(
+      <MantineProvider theme={theme}>
+        <AppModal opened={false} onClose={() => {}} title="Controlled" fallbackFocus={() => fallback}>
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+    await waitForFocusReturn();
+    expect(document.activeElement).toBe(fallback);
+
+    // Unmounting while open with a detached opener also falls back to fallbackFocus.
+    const transient2 = document.createElement("button");
+    transient2.textContent = "Transient 2";
+    document.body.appendChild(transient2);
+    transient2.focus();
 
     const { unmount } = render(
       <MantineProvider theme={theme}>
@@ -121,7 +206,7 @@ describe("react/AppModal", () => {
       </MantineProvider>,
     );
 
-    transient.remove();
+    transient2.remove();
     unmount();
     await waitForFocusReturn();
     expect(document.activeElement).toBe(fallback);
@@ -294,6 +379,28 @@ describe("react/AboutModal", () => {
       });
       expect(writeText).toHaveBeenCalledWith("contact@example.com");
       expect(screen.getByRole("status").textContent).toBe("Copied");
+
+      // Changing email while open resets the transient Copied indicator.
+      rerender(
+        <MantineProvider theme={theme}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="DemoApp"
+            version="1.0.0"
+            description="Summary."
+            repoUrl="https://github.com/example/demo"
+            email="other@example.com"
+            onOpenExternal={() => {}}
+            labels={{
+              title: "About DemoApp",
+              closeLabel: "Close",
+              copyError: (detail) => `Copy failed: ${detail}`,
+            }}
+          />
+        </MantineProvider>,
+      );
+      expect(screen.getByRole("status").textContent).toBe("");
 
       // Custom onCopyEmail failure surfaces inline alert and clears status.
       const failingCopy = vi.fn().mockRejectedValue(new Error("Clipboard denied"));

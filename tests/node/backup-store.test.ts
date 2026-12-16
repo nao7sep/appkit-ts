@@ -124,21 +124,21 @@ describe("node/backup-store conventions and extensions", () => {
       request: { ok: true },
     });
 
-    expect(() =>
+    await expect(
       store.recordFile({
         logicalPath: "docs/invalid.md",
         bytes: "b",
         time: "not-a-valid-timestamp",
       }),
-    ).toThrow(RangeError);
-    expect(() =>
+    ).rejects.toThrow(RangeError);
+    await expect(
       store.recordAiExchange({
         provider: "openai",
         model: "gpt-6.2",
         time: new Date(Number.NaN),
         request: { ok: false },
       }),
-    ).toThrow(RangeError);
+    ).rejects.toThrow(RangeError);
 
     await store.close({ drain: true });
 

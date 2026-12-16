@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { errorDetail } from "../core/credentials.js";
 
 export interface RootErrorBoundaryLabels {
   readonly heading: string;
@@ -74,7 +75,12 @@ export class RootErrorBoundary extends Component<
       labels = this.props.labels;
     }
     const showReload = this.props.showReload ?? true;
-    const detail = this.props.formatError(error);
+    let detail: string;
+    try {
+      detail = this.props.formatError(error);
+    } catch {
+      detail = errorDetail(error);
+    }
 
     return (
       <div

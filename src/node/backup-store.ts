@@ -375,8 +375,8 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
     manifestPath() {
       return manifestFilePath;
     },
-    recordFile(input) {
-      if (closed) return Promise.resolve();
+    async recordFile(input) {
+      if (closed) return;
       const snapshotBytes =
         "bytes" in input
           ? typeof input.bytes === "string"
@@ -386,8 +386,8 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
       const capturedTime = normalizeInputTime(input.time);
       return enqueue("file", () => handleFileBackup(input, snapshotBytes, capturedTime));
     },
-    recordAiExchange(input) {
-      if (closed) return Promise.resolve();
+    async recordAiExchange(input) {
+      if (closed) return;
       const capturedTime = normalizeInputTime(input.time);
       let snapshotBytes: Buffer | null = null;
       let sanitizedExtraData: Record<string, unknown> | undefined;

@@ -207,6 +207,25 @@ describe("react/RootErrorBoundary", () => {
     expect(screen.getByRole("heading").textContent).toBe("エラーが発生しました");
     expect(screen.getByRole("button", { name: "再読み込み" })).toBeTruthy();
 
+    // Throwing formatError falls back to masked errorDetail instead of blanking the boundary.
+    cleanup();
+    function SecretBoom(): never {
+      throw new Error("Bearer secret_crash_token_999");
+    }
+    render(
+      <RootErrorBoundary
+        labels={{ heading: "Crash", reloadLabel: "Reload" }}
+        formatError={() => {
+          throw new Error("broken formatter");
+        }}
+      >
+        <SecretBoom />
+      </RootErrorBoundary>,
+    );
+    const fallbackAlert = screen.getByRole("alert");
+    expect(fallbackAlert.textContent).toContain("[REDACTED]");
+    expect(fallbackAlert.textContent).not.toContain("secret_crash_token_999");
+
     consoleError.mockRestore();
   });
 });

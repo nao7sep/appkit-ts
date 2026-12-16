@@ -199,6 +199,21 @@ export async function renameWithRetry(
   }
 }
 
+function renameWithRetrySync(fromPath: string, toPath: string): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(fromPath, toPath);
+      return;
+    } catch (error: unknown) {
+      if (attempt + 1 >= WINDOWS_RENAME_MAX_ATTEMPTS || !isTransientWindowsRenameError(error)) {
+        throw error;
+      }
+      const waitMs = WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    }
+  }
+}
+
 function defaultNewFileMode(): number {
   // Zero-argument process.umask() reads without mutating and works in worker_threads.
   return 0o666 & ~process.umask();
@@ -351,7 +366,7 @@ export function writeFileAtomicSync(
     flushFdSync(fd);
     closeSync(fd);
     fd = undefined;
-    renameSync(tempPath, filePath);
+    renameWithRetrySync(tempPath, filePath);
     return true;
   } catch (error: unknown) {
     primaryError = error;

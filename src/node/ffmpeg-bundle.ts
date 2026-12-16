@@ -72,6 +72,23 @@ const TAURI_TARGET_TRIPLES: Readonly<Record<FfmpegPlatformKey, string>> = {
 };
 
 const FETCH_TIMEOUT_MS = 10 * 60 * 1000;
+const STAMP_FILE = ".ffmpeg-bundle.json";
+
+interface BundleStampEntry {
+  readonly archiveSha256: string;
+  readonly binarySha256: string;
+}
+
+async function readBundleStamp(destDir: string): Promise<Record<string, BundleStampEntry>> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(destDir, STAMP_FILE), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, BundleStampEntry>)
+      : {};
+  } catch {
+    return {};
+  }
+}
 
 export function currentFfmpegPlatformKey(
   platform: NodeJS.Platform = process.platform,
@@ -212,36 +229,49 @@ export async function ensureBundledFfmpeg(
 
   const destDir = resolve(options.destDir);
   const paths: Partial<Record<FfmpegToolName, string>> = {};
+  const fileNames: Partial<Record<FfmpegToolName, string>> = {};
   for (const tool of sortedTools) {
-    paths[tool] = join(destDir, bundledBinaryFileName(tool, platformKey, layout));
+    const fileName = bundledBinaryFileName(tool, platformKey, layout);
+    fileNames[tool] = fileName;
+    paths[tool] = join(destDir, fileName);
   }
 
-  // Fast path: when every requested tool has a pinned binarySha256 matching on disk, skip download.
-  let allPinnedOnDisk = true;
+  const needsStamp = sortedTools.some(
+    (tool) => FFMPEG_BUNDLE_MANIFEST[platformKey][tool].binarySha256 === undefined,
+  );
+  const stamp = needsStamp ? await readBundleStamp(destDir) : {};
+
+  // Fast path: skip download when every requested binary already matches its
+  // pinned `binarySha256` or a previously verified sidecar stamp for `spec.sha256`.
+  let allVerifiedOnDisk = true;
   for (const tool of sortedTools) {
     const spec = FFMPEG_BUNDLE_MANIFEST[platformKey][tool];
-    if (!spec.binarySha256) {
-      allPinnedOnDisk = false;
+    const stampEntry = stamp[fileNames[tool]!];
+    const expectedBinarySha =
+      spec.binarySha256 ??
+      (stampEntry?.archiveSha256 === spec.sha256 ? stampEntry.binarySha256 : undefined);
+    if (!expectedBinarySha) {
+      allVerifiedOnDisk = false;
       break;
     }
     const targetPath = paths[tool]!;
     const info = await stat(targetPath).catch(() => null);
     if (!info || !info.isFile()) {
-      allPinnedOnDisk = false;
+      allVerifiedOnDisk = false;
       break;
     }
     if (process.platform !== "win32" && (info.mode & 0o111) === 0) {
-      allPinnedOnDisk = false;
+      allVerifiedOnDisk = false;
       break;
     }
     const diskBytes = await readFile(targetPath).catch(() => null);
-    if (!diskBytes || sha256Hex(diskBytes) !== spec.binarySha256) {
-      allPinnedOnDisk = false;
+    if (!diskBytes || sha256Hex(diskBytes) !== expectedBinarySha) {
+      allVerifiedOnDisk = false;
       break;
     }
   }
 
-  if (allPinnedOnDisk) {
+  if (allVerifiedOnDisk) {
     return {
       version: FFMPEG_BUNDLE_VERSION,
       platformKey,
@@ -254,6 +284,7 @@ export async function ensureBundledFfmpeg(
   await mkdir(destDir, { recursive: true });
   const archives = new Map<string, Buffer>();
   const mode = platformKey.startsWith("win32-") ? undefined : 0o755;
+  let stampUpdated = false;
 
   for (const tool of sortedTools) {
     const spec = FFMPEG_BUNDLE_MANIFEST[platformKey][tool];
@@ -271,16 +302,23 @@ export async function ensureBundledFfmpeg(
     }
 
     const binaryBytes = extractZipEntryBySuffix(archiveBytes, spec.entrySuffix);
+    const actualBinarySha = sha256Hex(binaryBytes);
     if (spec.binarySha256 !== undefined) {
-      const actualBinarySha = sha256Hex(binaryBytes);
       if (actualBinarySha !== spec.binarySha256) {
         throw new Error(
           `Extracted ${tool} binary SHA-256 mismatch for ${platformKey}: expected ${spec.binarySha256}, got ${actualBinarySha}.`,
         );
       }
+    } else {
+      stamp[fileNames[tool]!] = { archiveSha256: spec.sha256, binarySha256: actualBinarySha };
+      stampUpdated = true;
     }
 
     await writeFileAtomic(paths[tool]!, binaryBytes, { mode });
+  }
+
+  if (stampUpdated) {
+    await writeFileAtomic(join(destDir, STAMP_FILE), `${JSON.stringify(stamp, null, 2)}\n`);
   }
 
   options.log?.(`FFmpeg ${FFMPEG_BUNDLE_VERSION} (${sortedTools.join(", ")}) ready in ${destDir}`);

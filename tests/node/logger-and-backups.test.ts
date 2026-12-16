@@ -114,7 +114,7 @@ describe("node/logger", () => {
     const diskContent = await readFile(logger.logFilePath()!, "utf8");
     expect(JSON.parse(diskContent.trim()).event).toBe("app.recovered");
 
-    // Fixed logFile tightens permissive mode to 0o600 on first write and supports abandon().
+    // Fixed logFile tightens permissive mode to 0o600 even after external rotation/chmod, and supports abandon().
     const fixedLog = join(root, "fixed.jsonl");
     await writeFile(fixedLog, "", { encoding: "utf8", mode: 0o644 });
     if (process.platform !== "win32") {
@@ -122,6 +122,10 @@ describe("node/logger", () => {
     }
     const fixedLogger = createSessionLogger({ logFile: fixedLog });
     await fixedLogger.info("app.one", "line one");
+    if (process.platform !== "win32") {
+      expect((await stat(fixedLog)).mode & 0o777).toBe(0o600);
+      await chmod(fixedLog, 0o644);
+    }
     await fixedLogger.info("app.two", "line two");
     fixedLogger.abandon();
     await fixedLogger.info("app.dropped", "ignored after abandon");
@@ -130,6 +134,23 @@ describe("node/logger", () => {
     }
     const fixedLines = (await readFile(fixedLog, "utf8")).trim().split("\n");
     expect(fixedLines).toHaveLength(2);
+
+    // Sync/async throwing onLog hooks do not disrupt writes, and custom maskMessage runs on fallback paths.
+    const hookStderr: string[] = [];
+    const hookLogger = createSessionLogger({
+      logsDir: null,
+      writeStderr: (line) => hookStderr.push(line),
+      maskMessage: (msg) => msg.replaceAll("CUSTOM_SECRET", "[CUSTOM]"),
+      onLog: () => Promise.reject(new Error("async hook failure")),
+    });
+    const hostile = {
+      get boom(): string {
+        throw new Error("boom CUSTOM_SECRET");
+      },
+    };
+    await expect(hookLogger.info("app.mask", "ok", { hostile })).resolves.toBeUndefined();
+    expect(JSON.parse(hookStderr[0]!).reason).toContain("[CUSTOM]");
+    expect(JSON.parse(hookStderr[0]!).reason).not.toContain("CUSTOM_SECRET");
   });
 });
 

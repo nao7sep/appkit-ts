@@ -142,6 +142,7 @@ export function createAppCssVariablesResolver(
       "--mantine-color-anchor": "var(--mantine-color-blue-8)",
       "--mantine-color-yellow-light-color": "#7c4800",
       "--mantine-color-orange-light-color": "#9c3208",
+      "--mantine-color-orange-text": "#9c3208",
       "--mantine-color-green-text": "#1f6f31",
       ...overrides.light,
     },
@@ -160,6 +161,7 @@ export function createAppCssVariablesResolver(
       "--mantine-color-blue-filled": "#1971c2",
       "--mantine-color-blue-filled-hover": "#1864ab",
       "--mantine-color-blue-text": "#74c0fc",
+      "--mantine-color-orange-text": "#ffa94d",
       ...overrides.dark,
     },
   });

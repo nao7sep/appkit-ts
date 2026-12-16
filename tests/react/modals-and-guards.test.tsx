@@ -48,6 +48,11 @@ describe("react/AppModal", () => {
       </MantineProvider>,
     );
 
+    // Repeated Escape from holding the key does not close the modal.
+    fireEvent.keyDown(window, { key: "Escape", repeat: true });
+    expect(closeSecond).not.toHaveBeenCalled();
+    expect(closeFirst).not.toHaveBeenCalled();
+
     fireEvent.keyDown(window, { key: "Escape" });
     expect(closeSecond).toHaveBeenCalledTimes(1);
     expect(closeFirst).not.toHaveBeenCalled();

@@ -116,7 +116,10 @@ describe("react/mantineTheme", () => {
     expect(contrastRatio(resolved.light["--mantine-color-red-light-color"]!, "#ffe3e3")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-teal-light-color"]!, "#c3fae8")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-yellow-light-color"]!, "#fff3bf")).toBeGreaterThanOrEqual(4.5);
+    expect(resolved.light["--mantine-color-orange-light-color"]).toBe("#9c3208");
+    expect(resolved.light["--mantine-color-orange-text"]).toBe("#9c3208");
     expect(contrastRatio(resolved.light["--mantine-color-orange-light-color"]!, "#ffe8cc")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.light["--mantine-color-orange-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-green-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
 
     const darkBody = custom.colors!.dark![7]!;
@@ -126,6 +129,9 @@ describe("react/mantineTheme", () => {
     expect(contrastRatio(resolved.dark["--mantine-color-placeholder"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.dark["--mantine-color-error"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.dark["--mantine-color-blue-text"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
+    expect(resolved.dark["--mantine-color-orange-text"]).toBe("#ffa94d");
+    expect(contrastRatio(resolved.dark["--mantine-color-orange-text"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(resolved.dark["--mantine-color-orange-text"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.dark["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
   });
 });

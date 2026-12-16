@@ -310,6 +310,7 @@ export function AppModal({
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      if (event.repeat) return;
       if (event.defaultPrevented) return;
       if (escapeConsumedByDropdown.has(event)) return;
       if (

@@ -60,6 +60,7 @@ describe("react/mantineTheme", () => {
     expect(custom.colors?.dark?.[7]).toBe("#161618");
     expect(contrastRatio(custom.colors!.dark![0]!, custom.colors!.dark![7]!)).toBeGreaterThan(15);
     expect(custom.components?.Badge).toBeDefined();
+    expect(custom.components?.Kbd).toBeDefined();
     expect(custom.components?.Menu).toBeDefined();
     expect(custom.components?.Modal).toBeDefined();
 
@@ -238,6 +239,28 @@ describe("react/ShortPath", () => {
     render(<ShortPath path="/a/b/c/file.txt" />);
     const el = screen.getByTitle("/a/b/c/file.txt");
     expect(el.textContent).toBe("/a/b/c/file.txt");
+    const spans = el.querySelectorAll("span");
+    expect(spans).toHaveLength(2);
+    expect(spans[0]!.textContent).toBe("/a/b/c");
+    expect(spans[1]!.textContent).toBe("/file.txt");
+
+    cleanup();
+    render(<ShortPath path={"C:\\Projects\\demo\\photo.jpg"} />);
+    const winEl = screen.getByTitle("C:\\Projects\\demo\\photo.jpg");
+    expect(winEl.textContent).toBe("C:\\Projects\\demo\\photo.jpg");
+    const winSpans = winEl.querySelectorAll("span");
+    expect(winSpans).toHaveLength(2);
+    expect(winSpans[0]!.textContent).toBe("C:\\Projects\\demo");
+    expect(winSpans[1]!.textContent).toBe("\\photo.jpg");
+
+    cleanup();
+    render(<ShortPath path="/root.txt" />);
+    const rootEl = screen.getByTitle("/root.txt");
+    expect(rootEl.textContent).toBe("/root.txt");
+    const rootSpans = rootEl.querySelectorAll("span");
+    expect(rootSpans).toHaveLength(2);
+    expect(rootSpans[0]!.textContent).toBe("/");
+    expect(rootSpans[1]!.textContent).toBe("root.txt");
   });
 });
 

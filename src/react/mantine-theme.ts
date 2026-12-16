@@ -1,5 +1,6 @@
 import {
   Badge,
+  Kbd,
   Menu,
   Modal,
   createTheme,
@@ -57,6 +58,13 @@ export function createAppMantineTheme(
       Badge: Badge.extend({
         defaultProps: {
           tt: "none",
+        },
+      }),
+      Kbd: Kbd.extend({
+        styles: {
+          root: {
+            borderBottomWidth: 1,
+          },
         },
       }),
       Menu: Menu.extend({

@@ -48,11 +48,17 @@ export interface ShortPathProps {
 
 /**
  * Render a file path that truncates from the middle of its directory prefix
- * while preserving the final segment and keeping the full path in DOM text and
- * `title` for accessibility and clipboard selection.
+ * while preserving the final separator and segment (`dir…/file.ext` or
+ * `C:\dir…\file.ext`) and keeping the full path in DOM text and `title` for
+ * accessibility and clipboard selection.
  */
 export function ShortPath({ path, className, title, style }: ShortPathProps) {
   const { head, tail } = splitPath(path);
+  const lastSep = head.length > 0 ? head[head.length - 1]! : "";
+  const hasVisiblePrefixBeforeSep =
+    head.length > 1 && (lastSep === "/" || lastSep === "\\");
+  const displayHead = hasVisiblePrefixBeforeSep ? head.slice(0, -1) : head;
+  const displayTail = hasVisiblePrefixBeforeSep ? `${lastSep}${tail}` : tail;
 
   return (
     <span
@@ -66,7 +72,7 @@ export function ShortPath({ path, className, title, style }: ShortPathProps) {
         ...style,
       }}
     >
-      {head ? (
+      {displayHead ? (
         <span
           style={{
             flex: "0 1 auto",
@@ -76,7 +82,7 @@ export function ShortPath({ path, className, title, style }: ShortPathProps) {
             textOverflow: "ellipsis",
           }}
         >
-          {head}
+          {displayHead}
         </span>
       ) : null}
       <span
@@ -88,7 +94,7 @@ export function ShortPath({ path, className, title, style }: ShortPathProps) {
           textOverflow: "ellipsis",
         }}
       >
-        {tail}
+        {displayTail}
       </span>
     </span>
   );

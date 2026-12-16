@@ -98,21 +98,31 @@ function isOwnedOutsideModal(candidate: Element, contentEl: HTMLElement | null):
   if (!contentEl) return false;
   if (contentEl.contains(candidate)) return false;
 
-  const candidateId = candidate.getAttribute("id");
-  if (candidateId && typeof document !== "undefined") {
+  const candidateIds = new Set<string>();
+  const selfId = candidate.getAttribute("id");
+  if (selfId) candidateIds.add(selfId);
+  for (const nested of candidate.querySelectorAll("[id]")) {
+    const id = nested.getAttribute("id");
+    if (id) candidateIds.add(id);
+  }
+
+  if (candidateIds.size > 0 && typeof document !== "undefined") {
     const triggers = document.querySelectorAll("[aria-controls]");
     let foundAnyTrigger = false;
     let ownedByModal = false;
     for (const trigger of triggers) {
       const controls = trigger.getAttribute("aria-controls")?.split(/\s+/) ?? [];
-      if (!controls.includes(candidateId)) continue;
+      if (!controls.some((id) => candidateIds.has(id))) continue;
       foundAnyTrigger = true;
       if (contentEl.contains(trigger)) {
         ownedByModal = true;
         break;
       }
     }
-    if (foundAnyTrigger && !ownedByModal) {
+    if (ownedByModal) {
+      return false;
+    }
+    if (foundAnyTrigger) {
       return true;
     }
   }

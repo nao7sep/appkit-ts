@@ -14,6 +14,7 @@ interface OpenModalEntry {
 }
 
 const openModals: OpenModalEntry[] = [];
+let nextStackOffset = 0;
 
 function isTopModal(id: symbol): boolean {
   if (openModals.length <= 1) return true;
@@ -85,12 +86,8 @@ export function AppModal({
     modalIdRef.current = Symbol("AppModal");
   }
   const modalId = modalIdRef.current;
-  const effectiveZIndex = zIndex ?? 200;
-
+  const stackZIndexRef = useRef(200);
   const entryRef = useRef<OpenModalEntry | null>(null);
-  if (entryRef.current !== null) {
-    entryRef.current.zIndex = effectiveZIndex;
-  }
 
   const contentRef = useRef<HTMLElement | null>(null);
   const describedByIdRef = useRef(describedById);
@@ -112,11 +109,15 @@ export function AppModal({
 
   if (opened && !wasOpenRef.current) {
     wasOpenRef.current = true;
+    stackZIndexRef.current = 200 + nextStackOffset++;
     const active = document.activeElement;
-    openerRef.current = active instanceof HTMLElement ? active : null;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
   } else if (!opened && wasOpenRef.current) {
     wasOpenRef.current = false;
   }
+
+  const effectiveZIndex = zIndex ?? stackZIndexRef.current;
 
   // Register capture-phase IME and Escape-repeat guards once on mount in a
   // layout effect so they always run ahead of Mantine ModalBase's capture
@@ -144,8 +145,15 @@ export function AppModal({
       entryRef.current = null;
       const idx = openModals.indexOf(entry);
       if (idx >= 0) openModals.splice(idx, 1);
+      if (openModals.length === 0) nextStackOffset = 0;
     };
   }, [opened, modalId]);
+
+  useLayoutEffect(() => {
+    if (entryRef.current !== null) {
+      entryRef.current.zIndex = effectiveZIndex;
+    }
+  }, [opened, effectiveZIndex]);
 
   // Mantine's ModalBaseContent sets `aria-describedby` after `{...others}`, so
   // keep a custom `describedById` applied directly on the dialog node.
@@ -182,6 +190,10 @@ export function AppModal({
 
   const handleRequestClose = (): void => {
     if (closeDisabled || !isTopModal(modalId)) return;
+    const activeDialog = document.activeElement?.closest('[aria-modal="true"]');
+    if (activeDialog && contentRef.current && activeDialog !== contentRef.current) {
+      return;
+    }
     onClose();
   };
 
@@ -195,7 +207,7 @@ export function AppModal({
       closeOnEscape={!closeDisabled}
       returnFocus
       size={`min(85vw, ${widthCap}px)`}
-      zIndex={zIndex}
+      zIndex={effectiveZIndex}
       padding={0}
     >
       <Modal.Overlay />

@@ -117,7 +117,7 @@ export type Catalogues<C extends Catalogue = Catalogue> = Readonly<
   Record<Language, TranslatedCatalogue<C>>
 > & { readonly en: C };
 
-export const PLURAL_KEY_SEP = "\u0000";
+const PLURAL_KEY_SEP = "\u0000";
 
 function isPluralForms(entry: unknown): entry is PluralForms {
   return (
@@ -132,7 +132,7 @@ function isPluralForms(entry: unknown): entry is PluralForms {
  * Flatten a catalogue containing string and plural-form entries into flat
  * `i18next` key/value pairs using `\u0000` between key and CLDR plural category.
  */
-export function flattenCatalogue(
+function flattenCatalogue(
   catalogue: Readonly<Record<string, CatalogueEntry | undefined>>,
 ): Record<string, string> {
   const flat: Record<string, string> = Object.create(null);
@@ -224,10 +224,6 @@ export function withValuesBelow<K extends string>(
   return message(linesKey, { first: sentence, rest: tail });
 }
 
-export type TextSegment =
-  | { readonly text: string }
-  | { readonly placeholder: string };
-
 const PLACEHOLDER_RE = /\{(\w+)\}/g;
 
 export type CatalogueKey<C extends Catalogue> = keyof C & string;
@@ -254,10 +250,6 @@ export interface Translator<C extends Catalogue = Catalogue> {
     key: CatalogueKey<C>,
     values?: Readonly<{ readonly count?: number }>,
   ): string[];
-  segments(
-    key: CatalogueKey<C>,
-    values?: Readonly<{ readonly count?: number }>,
-  ): TextSegment[];
   number(value: number, options?: Intl.NumberFormatOptions): string;
   percent(fraction: number, options?: Intl.NumberFormatOptions): string;
   list(items: readonly string[], options?: Intl.ListFormatOptions): string;
@@ -397,23 +389,6 @@ export function createTranslator<C extends Catalogue>(
     return template.split(PLACEHOLDER_RE);
   }
 
-  function segments(
-    key: CatalogueKey<C>,
-    values?: Readonly<{ readonly count?: number }>,
-  ): TextSegment[] {
-    const rawParts = parts(key, values);
-    const out: TextSegment[] = [];
-    for (let i = 0; i < rawParts.length; i += 1) {
-      const part = rawParts[i]!;
-      if (i % 2 === 0) {
-        if (part.length > 0) out.push({ text: part });
-      } else {
-        out.push({ placeholder: part });
-      }
-    }
-    return out;
-  }
-
   function number(value: number, formatOptions?: Intl.NumberFormatOptions): string {
     if (!formatOptions) return defaultNumberFormat.format(value);
     return new Intl.NumberFormat(locale, formatOptions).format(value);
@@ -459,7 +434,6 @@ export function createTranslator<C extends Catalogue>(
     t,
     format,
     parts,
-    segments,
     number,
     percent,
     list,

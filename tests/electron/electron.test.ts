@@ -64,7 +64,6 @@ vi.mock("electron", () => ({
 import {
   DARK_WINDOW_BACKGROUND,
   LIGHT_WINDOW_BACKGROUND,
-  MINIMUM_VISIBLE_EDGE,
   WorkPowerBlocker,
   acquireSingleInstance,
   applyThemePreference,
@@ -73,7 +72,6 @@ import {
   configureFrameworkStorage,
   createWindowWithUsablePersistedBounds,
   followOsThemeChanges,
-  hasUsableWindowBounds,
   isAllowedExternalUrl,
   messageDialogOwner,
   normalizeThemePreference,
@@ -81,7 +79,6 @@ import {
   openLogsFolder,
   revealWindow,
   showMessageDialog,
-  syncWindowBackgrounds,
   windowBackground,
 } from "../../src/electron/index.js";
 
@@ -118,13 +115,7 @@ afterEach(async () => {
 });
 
 describe("electron/window-state-recovery", () => {
-  it("validates usable bounds and recreates off-screen persisted windows", () => {
-    expect(MINIMUM_VISIBLE_EDGE).toBe(128);
-    const areas = [{ x: 0, y: 0, width: 1440, height: 900 }];
-    expect(hasUsableWindowBounds({ x: 100, y: 100, width: 800, height: 600 }, areas)).toBe(true);
-    expect(hasUsableWindowBounds({ x: 1400, y: 100, width: 800, height: 600 }, areas)).toBe(false);
-    expect(hasUsableWindowBounds({ x: 0, y: 0, width: 0, height: 600 }, areas)).toBe(false);
-
+  it("recreates off-screen persisted windows and keeps visible ones", () => {
     const offscreenWin = {
       getNormalBounds: () => ({ x: 5000, y: 5000, width: 800, height: 600 }),
       destroy: vi.fn(),
@@ -301,8 +292,6 @@ describe("electron/theme", () => {
     expect(win.setBackgroundColor).toHaveBeenLastCalledWith(LIGHT_WINDOW_BACKGROUND);
 
     unsub();
-    syncWindowBackgrounds(true);
-    expect(win.setBackgroundColor).toHaveBeenLastCalledWith(DARK_WINDOW_BACKGROUND);
   });
 });
 

@@ -4,7 +4,6 @@ import {
   chmodSync,
   closeSync,
   fchmodSync,
-  fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -26,17 +25,11 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { flushFdSync, flushHandle, isErrnoWithCode } from "./internal.js";
 
 const TEMP_TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-export const ATOMIC_TEMP_TOKEN_LENGTH = 16;
-
-const IGNORED_FSYNC_CODES = new Set([
-  "EINVAL",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "ENOSYS",
-]);
+const ATOMIC_TEMP_TOKEN_LENGTH = 16;
 
 const WINDOWS_TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 const WINDOWS_RENAME_MAX_ATTEMPTS = 5;
@@ -166,38 +159,6 @@ export async function sweepTempFiles(
   return { removed, failed };
 }
 
-function isErrnoWithCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as NodeJS.ErrnoException).code === code
-  );
-}
-
-function isIgnoredFsyncError(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null
-      ? (error as NodeJS.ErrnoException).code
-      : undefined;
-  return code !== undefined && IGNORED_FSYNC_CODES.has(code);
-}
-
-async function flushHandle(handle: FileHandle): Promise<void> {
-  try {
-    await handle.sync();
-  } catch (error: unknown) {
-    if (!isIgnoredFsyncError(error)) throw error;
-  }
-}
-
-function flushFdSync(fd: number): void {
-  try {
-    fsyncSync(fd);
-  } catch (error: unknown) {
-    if (!isIgnoredFsyncError(error)) throw error;
-  }
-}
-
 function isTransientWindowsRenameError(error: unknown, platform = process.platform): boolean {
   if (platform !== "win32") return false;
   const code =
@@ -234,30 +195,6 @@ export async function renameWithRetry(
         throw error;
       }
       await delay(WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt, undefined, { signal });
-    }
-  }
-}
-
-/**
- * Synchronous counterpart to `renameWithRetry`.
- */
-export function renameWithRetrySync(
-  fromPath: string,
-  toPath: string,
-  options?: { readonly platform?: NodeJS.Platform; readonly renameImpl?: typeof renameSync },
-): void {
-  const platform = options?.platform ?? process.platform;
-  const doRename = options?.renameImpl ?? renameSync;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      doRename(fromPath, toPath);
-      return;
-    } catch (error: unknown) {
-      if (attempt + 1 >= WINDOWS_RENAME_MAX_ATTEMPTS || !isTransientWindowsRenameError(error, platform)) {
-        throw error;
-      }
-      const waitMs = WINDOWS_RENAME_BASE_DELAY_MS * 2 ** attempt;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
     }
   }
 }
@@ -414,7 +351,7 @@ export function writeFileAtomicSync(
     flushFdSync(fd);
     closeSync(fd);
     fd = undefined;
-    renameWithRetrySync(tempPath, filePath);
+    renameSync(tempPath, filePath);
     return true;
   } catch (error: unknown) {
     primaryError = error;

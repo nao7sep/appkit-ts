@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  OBFUSCATED_PREFIX,
   apiKeyEnvVar,
   createApiKeyStore,
   deobfuscateSecret,
@@ -35,7 +34,7 @@ describe("node/api-keys codec & validation", () => {
     expect(deobfuscateSecret("obf:NDMyMS10c2V0LWtz")).toBe("sk-test-1234");
 
     const encoded = obfuscateSecret("sk-test-日本語-12345");
-    expect(encoded.startsWith(OBFUSCATED_PREFIX)).toBe(true);
+    expect(encoded.startsWith("obf:")).toBe(true);
     expect(deobfuscateSecret(encoded)).toBe("sk-test-日本語-12345");
 
     // Untagged plaintext passes through

@@ -1,5 +1,4 @@
-import { chmodSync, statSync } from "node:fs";
-import { chmod, open, stat, type FileHandle } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import {
   checkFileHeader,
   formatHeader,
@@ -7,8 +6,13 @@ import {
   withFileHeader,
 } from "../core/store-format.js";
 import { writeFileAtomic } from "./atomic-file.js";
+import {
+  isErrnoWithCode,
+  tightenHandlePermissions,
+  tightenPathPermissionsSync,
+} from "./internal.js";
 
-export const OBFUSCATED_PREFIX = "obf:" as const;
+const OBFUSCATED_PREFIX = "obf:" as const;
 const API_KEY_ID_RE = /^[a-z0-9]+(\.[a-z0-9]+)*$/;
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -72,70 +76,24 @@ export function maskApiKeyPreview(key: string): string {
 
 /**
  * Tighten an already-open secret file handle's permissions to owner-only
- * (`0o600`) on POSIX without path TOCTOU races. Returns a warning string if
- * permissions could not be tightened, or `null` when already restricted or
- * successfully tightened.
+ * (`0o600`) on POSIX. Returns a warning string if permissions could not be
+ * tightened, or `null` when already restricted or successfully tightened.
  */
-export async function tightenOpenFilePermissions(
+export function tightenOpenFilePermissions(
   handle: FileHandle,
   label = "API keys file",
 ): Promise<string | null> {
-  if (process.platform === "win32") return null;
-  try {
-    const info = await handle.stat();
-    if ((info.mode & 0o077) === 0) return null;
-    await handle.chmod(0o600);
-    const verified = await handle.stat();
-    if ((verified.mode & 0o077) !== 0) {
-      return `The file system did not restrict the ${label} to owner-only (0o600).`;
-    }
-    return null;
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return `Could not restrict ${label} permissions: ${reason}`;
-  }
+  return tightenHandlePermissions(handle, 0o600, label);
 }
 
 /**
- * Tighten a secret file's permissions to owner-only (`0o600`) on POSIX.
- * Returns a warning string if permissions could not be tightened, or `null`.
+ * Synchronously tighten a secret file's permissions to owner-only (`0o600`) on
+ * POSIX. Returns a warning string if permissions could not be tightened, or `null`.
  */
-export async function tightenSecretFilePermissions(
-  filePath: string,
-): Promise<string | null> {
-  if (process.platform === "win32") return null;
-  try {
-    const info = await stat(filePath);
-    if ((info.mode & 0o077) === 0) return null;
-    await chmod(filePath, 0o600);
-    const verified = await stat(filePath);
-    if ((verified.mode & 0o077) !== 0) {
-      return "The file system did not restrict the API keys file to owner-only (0o600).";
-    }
-    return null;
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return `Could not restrict API keys file permissions: ${reason}`;
-  }
-}
-
 export function tightenSecretFilePermissionsSync(
   filePath: string,
 ): string | null {
-  if (process.platform === "win32") return null;
-  try {
-    const info = statSync(filePath);
-    if ((info.mode & 0o077) === 0) return null;
-    chmodSync(filePath, 0o600);
-    const verified = statSync(filePath);
-    if ((verified.mode & 0o077) !== 0) {
-      return "The file system did not restrict the API keys file to owner-only (0o600).";
-    }
-    return null;
-  } catch (error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return `Could not restrict API keys file permissions: ${reason}`;
-  }
+  return tightenPathPermissionsSync(filePath, 0o600, "API keys file");
 }
 
 export interface ApiKeysFileHeaderSpec {
@@ -184,11 +142,7 @@ export async function readApiKeysFile(
   try {
     handle = await open(filePath, "r");
   } catch (error: unknown) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      (error as NodeJS.ErrnoException).code === "ENOENT"
-    ) {
+    if (isErrnoWithCode(error, "ENOENT")) {
       return { status: "missing", permissionWarning: null };
     }
     const reason = error instanceof Error ? error.message : String(error);

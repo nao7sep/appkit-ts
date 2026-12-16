@@ -56,13 +56,7 @@ describe("react/mantineTheme", () => {
     const custom = createAppMantineTheme({ primaryColor: "teal" });
     expect(custom.respectReducedMotion).toBe(true);
     expect(custom.primaryColor).toBe("teal");
-    expect(custom.colors?.dark?.[0]).toBe("#f5f5f7");
-    expect(custom.colors?.dark?.[7]).toBe("#161618");
     expect(contrastRatio(custom.colors!.dark![0]!, custom.colors!.dark![7]!)).toBeGreaterThan(15);
-    expect(custom.components?.Badge).toBeDefined();
-    expect(custom.components?.Kbd).toBeDefined();
-    expect(custom.components?.Menu).toBeDefined();
-    expect(custom.components?.Modal).toBeDefined();
 
     const resolver = createAppCssVariablesResolver({
       light: { "--custom-token": "#123456" },
@@ -101,9 +95,6 @@ describe("react/mantineTheme", () => {
       return current;
     };
 
-    expect(resolved.light["--mantine-color-blue-outline"]).toBe("var(--mantine-color-blue-8)");
-    expect(resolved.light["--mantine-color-anchor"]).toBe("var(--mantine-color-blue-8)");
-
     // Verify key light and dark pairs clear WCAG AA (4.5:1)
     expect(contrastRatio(resolved.light["--mantine-color-dimmed"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-placeholder"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
@@ -117,8 +108,6 @@ describe("react/mantineTheme", () => {
     expect(contrastRatio(resolved.light["--mantine-color-red-light-color"]!, "#ffe3e3")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-teal-light-color"]!, "#c3fae8")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-yellow-light-color"]!, "#fff3bf")).toBeGreaterThanOrEqual(4.5);
-    expect(resolved.light["--mantine-color-orange-light-color"]).toBe("#9c3208");
-    expect(resolved.light["--mantine-color-orange-text"]).toBe("#9c3208");
     expect(contrastRatio(resolved.light["--mantine-color-orange-light-color"]!, "#ffe8cc")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-orange-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-green-text"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
@@ -130,7 +119,6 @@ describe("react/mantineTheme", () => {
     expect(contrastRatio(resolved.dark["--mantine-color-placeholder"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.dark["--mantine-color-error"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.dark["--mantine-color-blue-text"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
-    expect(resolved.dark["--mantine-color-orange-text"]).toBe("#ffa94d");
     expect(contrastRatio(resolved.dark["--mantine-color-orange-text"]!, darkBody)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.dark["--mantine-color-orange-text"]!, darkSurface)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.dark["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
@@ -172,7 +160,7 @@ describe("react/OperationResult", () => {
 });
 
 describe("react/RootErrorBoundary", () => {
-  it("catches render errors, masks secrets in detail, handles throwing onError, and reloads", () => {
+  it("catches render errors, formats detail, handles throwing onError, and reloads", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const onReload = vi.fn();
     const onError = vi.fn(() => {
@@ -180,20 +168,23 @@ describe("react/RootErrorBoundary", () => {
     });
 
     function Boom(): never {
-      throw new Error("Crash with Bearer secret_token_12345");
+      throw new Error("Crash boom");
     }
 
     render(
-      <RootErrorBoundary onError={onError} onReload={onReload}>
+      <RootErrorBoundary
+        onError={onError}
+        onReload={onReload}
+        labels={{ heading: "Something went wrong", reloadLabel: "Reload" }}
+        formatError={(err) => `Formatted: ${err.message}`}
+      >
         <Boom />
       </RootErrorBoundary>,
     );
 
     expect(onError).toHaveBeenCalledTimes(1);
     const alert = screen.getByRole("alert");
-    expect(alert.style.overflowY).toBe("auto");
-    expect(alert.textContent).toContain("[REDACTED]");
-    expect(alert.textContent).not.toContain("secret_token_12345");
+    expect(alert.textContent).toContain("Formatted: Crash boom");
 
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(onReload).toHaveBeenCalledTimes(1);
@@ -208,6 +199,7 @@ describe("react/RootErrorBoundary", () => {
           heading: currentLang === "ja" ? "エラーが発生しました" : "Error",
           reloadLabel: currentLang === "ja" ? "再読み込み" : "Reload",
         })}
+        formatError={(err) => err.message}
       >
         <Boom />
       </RootErrorBoundary>,

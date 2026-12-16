@@ -3,15 +3,14 @@ import { parseArgs } from "node:util";
 import {
   ensureBundledFfmpeg,
   type FfmpegBundleLayout,
-  type FfmpegPlatformKey,
   type FfmpegToolName,
 } from "./ffmpeg-bundle.js";
 
 function usage(): string {
   return [
-    "Usage: appkit-fetch-ffmpeg --dest <dir> [--tools ffmpeg,ffprobe] [--platform darwin-arm64|win32-x64] [--layout flat|tauri-sidecar] [--cache-dir <dir>]",
+    "Usage: appkit-fetch-ffmpeg --dest <dir> [--tools ffmpeg,ffprobe] [--layout flat|tauri-sidecar]",
     "",
-    "Fetches pinned pure-GPLv3 FFmpeg binaries verified by SHA-256 and non-nonfree check.",
+    "Fetches pinned pure-GPLv3 FFmpeg binaries verified by SHA-256.",
   ].join("\n");
 }
 
@@ -20,9 +19,7 @@ async function main(): Promise<void> {
     options: {
       dest: { type: "string" },
       tools: { type: "string", default: "ffmpeg" },
-      platform: { type: "string" },
       layout: { type: "string", default: "flat" },
-      "cache-dir": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -58,21 +55,10 @@ async function main(): Promise<void> {
   }
   const layout: FfmpegBundleLayout = layoutRaw;
 
-  const platformRaw = parsed.values.platform?.trim();
-  let platformKey: FfmpegPlatformKey | undefined;
-  if (platformRaw) {
-    if (platformRaw !== "darwin-arm64" && platformRaw !== "win32-x64") {
-      throw new Error(`Invalid --platform "${platformRaw}" (expected darwin-arm64 or win32-x64).`);
-    }
-    platformKey = platformRaw;
-  }
-
   await ensureBundledFfmpeg({
     destDir,
     tools,
-    platformKey,
     layout,
-    cacheDir: parsed.values["cache-dir"]?.trim() || undefined,
     log: (msg) => process.stdout.write(`${msg}\n`),
   });
 }

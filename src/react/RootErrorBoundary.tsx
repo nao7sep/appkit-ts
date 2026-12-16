@@ -1,5 +1,4 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { errorDetail } from "../core/credentials.js";
 
 export interface RootErrorBoundaryLabels {
   readonly heading: string;
@@ -14,17 +13,16 @@ export interface RootErrorBoundaryProps {
   /** Show a reload button in the fallback screen. Default: true. */
   readonly showReload?: boolean;
   /** Static labels or a callback resolved at crash time (e.g. after a mid-session language switch). */
-  readonly labels?: RootErrorBoundaryLabels | (() => RootErrorBoundaryLabels);
-  readonly formatError?: (error: Error) => string;
+  readonly labels: RootErrorBoundaryLabels | (() => RootErrorBoundaryLabels);
+  readonly formatError: (error: Error) => string;
 }
 
 interface RootErrorBoundaryState {
   readonly error: Error | null;
 }
 
-const DEFAULT_LABELS: RootErrorBoundaryLabels = {
+const FALLBACK_LABELS: RootErrorBoundaryLabels = {
   heading: "Something went wrong",
-  message: "An unexpected error prevented the interface from rendering.",
   reloadLabel: "Reload",
 };
 
@@ -58,29 +56,25 @@ export class RootErrorBoundary extends Component<
       this.props.onReload();
       return;
     }
-    if (typeof window !== "undefined" && typeof window.location?.reload === "function") {
-      window.location.reload();
-    }
+    window.location?.reload?.();
   };
 
   override render(): ReactNode {
     const { error } = this.state;
     if (!error) return this.props.children;
 
-    let labels: RootErrorBoundaryLabels = DEFAULT_LABELS;
+    let labels: RootErrorBoundaryLabels;
     if (typeof this.props.labels === "function") {
       try {
         labels = this.props.labels();
       } catch {
-        labels = DEFAULT_LABELS;
+        labels = FALLBACK_LABELS;
       }
-    } else if (this.props.labels) {
+    } else {
       labels = this.props.labels;
     }
     const showReload = this.props.showReload ?? true;
-    const detail = this.props.formatError
-      ? this.props.formatError(error)
-      : errorDetail(error);
+    const detail = this.props.formatError(error);
 
     return (
       <div

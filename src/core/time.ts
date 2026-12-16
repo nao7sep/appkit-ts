@@ -76,15 +76,7 @@ export function systemTimeZone(): string {
  * including `"UTC"` and preserving a valid non-`"system"` saved value.
  */
 export function timeZoneOptions(saved?: string): string[] {
-  const zones = new Set<string>();
-  const supportedValuesOf = (
-    Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] }
-  ).supportedValuesOf;
-  if (typeof supportedValuesOf === "function") {
-    for (const zone of supportedValuesOf("timeZone")) {
-      zones.add(zone);
-    }
-  }
+  const zones = new Set(Intl.supportedValuesOf("timeZone"));
   zones.add("UTC");
   if (saved !== undefined && saved !== SYSTEM_TIME_ZONE && isValidTimeZone(saved)) {
     zones.add(saved);

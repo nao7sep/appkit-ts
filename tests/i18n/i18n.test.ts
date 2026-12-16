@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   LANGUAGES,
   LANGUAGE_NAMES,
-  PLURAL_KEY_SEP,
   createTranslator,
   effectiveLanguage,
-  flattenCatalogue,
   formattingLocale,
   isIdentifier,
   isLanguage,
@@ -93,13 +91,6 @@ describe("i18n", () => {
     expect(languageNameIn("!!!invalid!!!", "ja")).toBe("日本語");
   });
 
-  it("flattens string and plural entries using NUL separator", () => {
-    const flat = flattenCatalogue(SAMPLE_CATALOGUES.en);
-    expect(flat["app.greeting"]).toBe("Hello, {name}!");
-    expect(flat[`app.items${PLURAL_KEY_SEP}one`]).toBe("{count} item");
-    expect(flat[`app.items${PLURAL_KEY_SEP}other`]).toBe("{count} items");
-  });
-
   it("builds Message, Identifier, and withValuesBelow structures", () => {
     const n = nameValue("report.txt");
     const p = pathValue("/tmp/report.txt");
@@ -158,7 +149,7 @@ describe("i18n", () => {
     );
   });
 
-  it("exposes parts, segments, and Intl formatters", () => {
+  it("exposes parts and Intl formatters", () => {
     const en = createTranslator({
       catalogues: SAMPLE_CATALOGUES,
       language: "en",
@@ -166,11 +157,6 @@ describe("i18n", () => {
     });
 
     expect(en.parts("app.greeting")).toEqual(["Hello, ", "name", "!"]);
-    expect(en.segments("app.greeting")).toEqual([
-      { text: "Hello, " },
-      { placeholder: "name" },
-      { text: "!" },
-    ]);
     expect(en.parts("app.items", { count: 1 })).toEqual(["", "count", " item"]);
     expect(en.number(12345)).toBe("12,345");
     expect(en.percent(0.5)).toBe("50%");

@@ -60,9 +60,8 @@ export function denyUnhandledExternalDrop(event: DragEvent): void {
  * and return an idempotent cleanup function.
  */
 export function installExternalDropGuard(
-  target: EventTarget | undefined = typeof window !== "undefined" ? window : undefined,
+  target: EventTarget = window,
 ): () => void {
-  if (!target) return () => {};
   const listener = denyUnhandledExternalDrop as EventListener;
   target.addEventListener("dragover", listener);
   target.addEventListener("drop", listener);

@@ -5,11 +5,8 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  ATOMIC_TEMP_TOKEN_LENGTH,
-  StorageRootVariableError,
   ensureStorageRoot,
   ensureStorageRootSync,
-  expandEnvReferences,
   isTempFileFor,
   resolvePathFromHome,
   resolveStorageRoot,
@@ -37,14 +34,12 @@ afterEach(async () => {
 describe("node/storage-root", () => {
   it("expands $VAR, ${VAR}, %VAR%, and ~ in a single pass and rejects unset or empty env vars", () => {
     const env = { BASE: "/opt/data", SUB: "demo", TRICKY: "$SUB/%SUB%", EMPTY: "", BLANK: "   " };
-    expect(expandEnvReferences("$BASE/${SUB}/%SUB%", env)).toBe("/opt/data/demo/demo");
+    expect(resolvePathFromHome("$BASE/${SUB}/%SUB%", "/home/alice", env)).toBe("/opt/data/demo/demo");
     // Single-pass: $SUB and %SUB% inside $TRICKY are NOT re-expanded.
-    expect(expandEnvReferences("$TRICKY", env)).toBe("$SUB/%SUB%");
-    expect(() => expandEnvReferences("$MISSING/sub", env)).toThrow(StorageRootVariableError);
-    expect(() => expandEnvReferences("$MISSING/sub", env)).toThrow(/unset environment variable/i);
-    // Empty and whitespace-only env vars must throw rather than collapsing `${EMPTY}photos` -> `~/photos`.
-    expect(() => expandEnvReferences("${EMPTY}photos", env)).toThrow(StorageRootVariableError);
-    expect(() => expandEnvReferences("${BLANK}photos", env)).toThrow(StorageRootVariableError);
+    expect(resolvePathFromHome("$TRICKY", "/home/alice", env)).toBe("/home/alice/$SUB/%SUB%");
+    expect(() => resolvePathFromHome("$MISSING/sub", "/home/alice", env)).toThrow(/unset environment variable/i);
+    expect(() => resolvePathFromHome("${EMPTY}photos", "/home/alice", env)).toThrow(/empty environment variable/i);
+    expect(() => resolvePathFromHome("${BLANK}photos", "/home/alice", env)).toThrow(/empty environment variable/i);
     expect(() =>
       resolveStorageRoot({
         appName: "demo",
@@ -166,9 +161,9 @@ describe("node/atomic-file", () => {
     const jsonTemp = tempPathFor(join(dir, "photo.json"));
     const bareTemp = tempPathFor(join(dir, "README"));
 
-    expect(basename(jpgTemp)).toMatch(new RegExp(`^photo\\.jpg\\.[a-z0-9]{${ATOMIC_TEMP_TOKEN_LENGTH}}\\.tmp$`));
-    expect(basename(jsonTemp)).toMatch(new RegExp(`^photo\\.json\\.[a-z0-9]{${ATOMIC_TEMP_TOKEN_LENGTH}}\\.tmp$`));
-    expect(basename(bareTemp)).toMatch(new RegExp(`^README\\.[a-z0-9]{${ATOMIC_TEMP_TOKEN_LENGTH}}\\.tmp$`));
+    expect(basename(jpgTemp)).toMatch(/^photo\.jpg\.[a-z0-9]{16}\.tmp$/);
+    expect(basename(jsonTemp)).toMatch(/^photo\.json\.[a-z0-9]{16}\.tmp$/);
+    expect(basename(bareTemp)).toMatch(/^README\.[a-z0-9]{16}\.tmp$/);
 
     expect(isTempFileFor(basename(jpgTemp), "photo.jpg")).toBe(true);
     expect(isTempFileFor(basename(jpgTemp), "photo.json")).toBe(false);

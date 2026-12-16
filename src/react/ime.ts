@@ -22,8 +22,7 @@ function getNativeKeyboardEvent(event: KeyboardEventLike): KeyboardEvent {
  */
 export function isComposingEvent(event: KeyboardEventLike): boolean {
   const native = getNativeKeyboardEvent(event);
-  if (native.isComposing) return true;
-  return (native as { keyCode?: number }).keyCode === 229;
+  return native.isComposing || (native as { keyCode?: number }).keyCode === 229;
 }
 
 /**
@@ -56,7 +55,7 @@ export function useComposing(): UseComposingResult {
   const frameRef = useRef<number | null>(null);
 
   const cancelPendingClear = useCallback(() => {
-    if (frameRef.current !== null && typeof cancelAnimationFrame === "function") {
+    if (frameRef.current !== null) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
     }
@@ -69,14 +68,10 @@ export function useComposing(): UseComposingResult {
 
   const onCompositionEnd = useCallback(() => {
     cancelPendingClear();
-    if (typeof requestAnimationFrame === "function") {
-      frameRef.current = requestAnimationFrame(() => {
-        frameRef.current = null;
-        composingRef.current = false;
-      });
-    } else {
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
       composingRef.current = false;
-    }
+    });
   }, [cancelPendingClear]);
 
   useEffect(() => cancelPendingClear, [cancelPendingClear]);
@@ -89,86 +84,55 @@ export function useComposing(): UseComposingResult {
   return { composingRef, handlers };
 }
 
-interface GuardState {
-  users: number;
-  composing: boolean;
-  frameId: number | null;
-  onStart: () => void;
-  onEnd: () => void;
-  onKeyDown: (event: KeyboardEvent) => void;
-}
-
-const guardStates = new WeakMap<EventTarget, GuardState>();
-
 /**
- * Install a ref-counted capture-phase listener on `target` (default `window`)
- * that stops `Escape` keydown propagation while an IME composition is active or
- * during WebKit's 1-rAF post-`compositionend` tail. Returns an idempotent
- * unsubscribe function.
+ * Install a capture-phase listener on `target` (default `window`) that stops
+ * `Escape` keydown propagation while an IME composition is active or during
+ * WebKit's 1-rAF post-`compositionend` tail. Returns an idempotent unsubscribe
+ * function.
  */
 export function installWebkitImeEscapeGuard(
-  target: EventTarget | undefined = typeof window !== "undefined" ? window : undefined,
+  target: EventTarget = window,
 ): () => void {
-  if (!target) return () => {};
-
-  let state = guardStates.get(target);
-  if (!state) {
-    const cancelFrame = (s: GuardState): void => {
-      if (s.frameId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(s.frameId);
-        s.frameId = null;
-      }
-    };
-
-    state = {
-      users: 0,
-      composing: false,
-      frameId: null,
-      onStart: () => {
-        cancelFrame(state!);
-        state!.composing = true;
-      },
-      onEnd: () => {
-        cancelFrame(state!);
-        if (typeof requestAnimationFrame === "function") {
-          state!.frameId = requestAnimationFrame(() => {
-            state!.frameId = null;
-            state!.composing = false;
-          });
-        } else {
-          state!.composing = false;
-        }
-      },
-      onKeyDown: (event: KeyboardEvent) => {
-        if (event.key === "Escape" && (state!.composing || isComposingEvent(event))) {
-          event.stopImmediatePropagation();
-        }
-      },
-    };
-
-    target.addEventListener("compositionstart", state.onStart, true);
-    target.addEventListener("compositionend", state.onEnd, true);
-    target.addEventListener("keydown", state.onKeyDown as EventListener, true);
-    guardStates.set(target, state);
-  }
-
-  state.users += 1;
+  let composing = false;
+  let frameId: number | null = null;
   let released = false;
+
+  const cancelFrame = (): void => {
+    if (frameId !== null) {
+      cancelAnimationFrame(frameId);
+      frameId = null;
+    }
+  };
+
+  const onStart = (): void => {
+    cancelFrame();
+    composing = true;
+  };
+
+  const onEnd = (): void => {
+    cancelFrame();
+    frameId = requestAnimationFrame(() => {
+      frameId = null;
+      composing = false;
+    });
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && (composing || isComposingEvent(event))) {
+      event.stopImmediatePropagation();
+    }
+  };
+
+  target.addEventListener("compositionstart", onStart, true);
+  target.addEventListener("compositionend", onEnd, true);
+  target.addEventListener("keydown", onKeyDown as EventListener, true);
 
   return () => {
     if (released) return;
     released = true;
-    const current = guardStates.get(target);
-    if (!current) return;
-    current.users -= 1;
-    if (current.users <= 0) {
-      if (current.frameId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(current.frameId);
-      }
-      target.removeEventListener("compositionstart", current.onStart, true);
-      target.removeEventListener("compositionend", current.onEnd, true);
-      target.removeEventListener("keydown", current.onKeyDown as EventListener, true);
-      guardStates.delete(target);
-    }
+    cancelFrame();
+    target.removeEventListener("compositionstart", onStart, true);
+    target.removeEventListener("compositionend", onEnd, true);
+    target.removeEventListener("keydown", onKeyDown as EventListener, true);
   };
 }

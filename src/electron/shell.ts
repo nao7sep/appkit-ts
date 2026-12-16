@@ -1,7 +1,7 @@
 import { lstat, mkdir } from "node:fs/promises";
 import { shell } from "electron";
 
-export const ALLOWED_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
+const ALLOWED_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
   "https:",
   "http:",
   "mailto:",

@@ -1,13 +1,13 @@
 import { BrowserWindow, screen, type Rectangle } from "electron";
 
-export const MINIMUM_VISIBLE_EDGE = 128;
+const MINIMUM_VISIBLE_EDGE = 128;
 
 /**
  * Verify that `bounds` overlaps at least one display work area by at least
  * `MINIMUM_VISIBLE_EDGE` pixels (clamped to the window and display dimensions
  * so compact windows or screens remain admissible).
  */
-export function hasUsableWindowBounds(
+function hasUsableWindowBounds(
   bounds: Rectangle,
   workAreas: readonly Rectangle[],
 ): boolean {

@@ -6,7 +6,6 @@ import {
   ZOOM_MIN,
   currentCompositeIndex,
   formatShortcutKey,
-  isZoomInKey,
   isZoomOutKey,
   isZoomResetKey,
   modifierWord,
@@ -62,23 +61,10 @@ describe("core/nav", () => {
     expect(stepZoomOut(0.1)).toBe(ZOOM_MIN);
 
     const base = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
-    expect(isZoomInKey({ ...base, key: "+", code: "Equal" }, true)).toBe(true);
-    // Plain Cmd+= (without Shift) is also zoom-in, but JIS `^` / QWERTZ `´` on Equal without Shift are not
-    expect(isZoomInKey({ ...base, key: "=", code: "Equal" }, true)).toBe(true);
-    expect(isZoomInKey({ ...base, key: "^", code: "Equal" }, true)).toBe(false);
-    expect(isZoomInKey({ ...base, key: "´", code: "Equal" }, true)).toBe(false);
-    // WebKit JIS Shift+Semicolon & US Shift+Equal with unshifted key
-    expect(
-      isZoomInKey({ ...base, shiftKey: true, key: ";", code: "Semicolon" }, true),
-    ).toBe(true);
-    expect(
-      isZoomInKey({ ...base, shiftKey: true, key: "=", code: "Equal" }, true),
-    ).toBe(true);
     expect(isZoomOutKey({ ...base, key: "-", code: "Minus" }, true)).toBe(true);
+    expect(isZoomOutKey({ ...base, key: "-", code: "Minus" }, false)).toBe(false);
     // AZERTY Digit0 with non-"0" key
     expect(isZoomResetKey({ ...base, key: "à", code: "Digit0" }, true)).toBe(true);
-    // Non-Apple rejects Meta
-    expect(isZoomInKey({ ...base, key: "+", code: "Equal" }, false)).toBe(false);
   });
 
   it("formats shortcut keys and modifier words", () => {

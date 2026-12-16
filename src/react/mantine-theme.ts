@@ -9,10 +9,18 @@ import {
   type MantineThemeOverride,
 } from "@mantine/core";
 
-export const DEFAULT_UI_FONT_FAMILY =
+const DEFAULT_UI_FONT_FAMILY =
   'var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif)';
-export const DEFAULT_MONO_FONT_FAMILY =
+const DEFAULT_MONO_FONT_FAMILY =
   'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)';
+
+const MODAL_DEFAULT_PROPS = {
+  centered: true,
+  closeOnClickOutside: false,
+  transitionProps: { duration: 0 },
+  xOffset: "7.5vw",
+  yOffset: "7.5vh",
+} as const;
 
 /**
  * High-contrast dark-mode neutral scale (`dark[0..9]`) replacing Mantine's
@@ -73,19 +81,13 @@ export function createAppMantineTheme(
         },
       }),
       Modal: Modal.extend({
-        defaultProps: {
-          centered: true,
-          closeOnClickOutside: false,
-          returnFocus: false,
-          transitionProps: { duration: 0 },
-          xOffset: "7.5vw",
-          yOffset: "7.5vh",
-        },
+        defaultProps: MODAL_DEFAULT_PROPS,
         styles: {
           content: {
             display: "flex",
             flexDirection: "column",
             maxHeight: "85vh",
+            overflow: "hidden",
             containerType: "inline-size",
           },
           header: {
@@ -103,6 +105,9 @@ export function createAppMantineTheme(
             flexDirection: "column",
           },
         },
+      }),
+      ModalRoot: Modal.Root.extend({
+        defaultProps: MODAL_DEFAULT_PROPS,
       }),
       ...overrideComponents,
     },

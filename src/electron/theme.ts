@@ -23,7 +23,7 @@ export function windowBackground(
  * the current dark/light theme so window chrome and resizes never flash white
  * or black.
  */
-export function syncWindowBackgrounds(
+function syncWindowBackgrounds(
   dark: boolean = nativeTheme.shouldUseDarkColors,
 ): void {
   const color = windowBackground(dark);

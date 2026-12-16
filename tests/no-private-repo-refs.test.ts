@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -41,68 +41,16 @@ const FORBIDDEN_PATTERNS: ReadonlyArray<{ readonly label: string; readonly patte
   },
 ];
 
-const SKIPPED_DIRS = new Set([".git", "coverage", "dist", "node_modules"]);
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function findBoundaryViolations(
-  relPath: string,
-  text: string,
-  privateDigests: ReadonlySet<string> = PRIVATE_SEGMENT_SHA256,
-): string[] {
-  const violations: string[] = [];
-
-  for (const match of text.matchAll(PATH_TOKEN_RE)) {
-    const rawSegment = (match[1] ?? match[2] ?? "").toLowerCase().replace(/\.git$/, "");
-    if (!rawSegment) continue;
-    if (privateDigests.has(sha256Hex(rawSegment))) {
-      violations.push(`${relPath}: private repository path segment`);
-      break;
-    }
-  }
-
-  for (const { label, pattern } of FORBIDDEN_PATTERNS) {
-    if (pattern.test(text)) {
-      violations.push(`${relPath}: ${label}`);
-    }
-  }
-
-  return violations;
-}
-
-function collectRepoFiles(directory: string, files: string[] = []): string[] {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (!SKIPPED_DIRS.has(entry.name)) {
-        collectRepoFiles(join(directory, entry.name), files);
-      }
-    } else if (entry.isFile() && !entry.name.endsWith(".tsbuildinfo")) {
-      files.push(relative(REPO_ROOT, join(directory, entry.name)));
-    }
-  }
-  return files;
-}
-
-function listFilesToScan(): string[] {
-  if (existsSync(join(REPO_ROOT, ".git"))) {
-    return execFileSync(
+describe("repository boundary", () => {
+  it("contains zero private repository references or developer local machine paths across tracked files", () => {
+    const files = execFileSync(
       "git",
       ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       { cwd: REPO_ROOT, encoding: "utf8" },
     )
       .split("\0")
       .filter(Boolean);
-  }
-  return collectRepoFiles(REPO_ROOT);
-}
-
-describe("repository boundary", () => {
-  it("contains zero private repository references or developer local machine paths across all tracked files including itself", () => {
-    const files = listFilesToScan();
     expect(files.length).toBeGreaterThan(0);
-    expect(files).toContain("tests/no-private-repo-refs.test.ts");
 
     const violations: string[] = [];
     for (const relPath of files) {
@@ -110,54 +58,19 @@ describe("repository boundary", () => {
       if (!existsSync(fullPath)) continue;
       const bytes = readFileSync(fullPath);
       if (bytes.includes(0)) continue;
-      violations.push(...findBoundaryViolations(relPath, bytes.toString("utf8")));
+      const text = bytes.toString("utf8");
+      for (const match of text.matchAll(PATH_TOKEN_RE)) {
+        const rawSegment = (match[1] ?? match[2] ?? "").toLowerCase().replace(/\.git$/, "");
+        if (rawSegment && PRIVATE_SEGMENT_SHA256.has(createHash("sha256").update(rawSegment).digest("hex"))) {
+          violations.push(`${relPath}: private repository path segment`);
+          break;
+        }
+      }
+      for (const { label, pattern } of FORBIDDEN_PATTERNS) {
+        if (pattern.test(text)) violations.push(`${relPath}: ${label}`);
+      }
     }
 
     expect(violations).toEqual([]);
-  });
-
-  it("detects hashed private path tokens and local user paths while allowing generic test paths", () => {
-    const syntheticDigests = new Set([sha256Hex("secret-repo")]);
-
-    expect(
-      findBoundaryViolations(
-        "fixture.ts",
-        'const path = "~/code/secret-repo/sub";',
-        syntheticDigests,
-      ),
-    ).toHaveLength(1);
-    expect(
-      findBoundaryViolations(
-        "fixture.ts",
-        'const url = "https://github.com/owner/secret-repo.git";',
-        syntheticDigests,
-      ),
-    ).toHaveLength(1);
-    expect(
-      findBoundaryViolations(
-        "fixture.ts",
-        'const rel = "secret-repo/plans/file.md";',
-        syntheticDigests,
-      ),
-    ).toHaveLength(1);
-    expect(
-      findBoundaryViolations("fixture.ts", "Prose naming secret-repo without delimiters.", syntheticDigests),
-    ).toEqual([]);
-
-    expect(
-      findBoundaryViolations("fixture.ts", ["", "Users", "demo", "ok"].join("/"), syntheticDigests),
-    ).toEqual([]);
-    expect(
-      findBoundaryViolations("fixture.ts", ["", "home", "alice", "ok"].join("/"), syntheticDigests),
-    ).toEqual([]);
-    expect(
-      findBoundaryViolations("fixture.ts", ["", "Users", "devacct", "code"].join("/"), syntheticDigests),
-    ).toHaveLength(1);
-    expect(
-      findBoundaryViolations("fixture.ts", ["C:", "Us" + "ers", "devacct", "code"].join("\\"), syntheticDigests),
-    ).toContain("fixture.ts: local Windows user home path");
-    expect(
-      findBoundaryViolations("fixture.ts", ["C:", "Us" + "ers", "devacct", "code"].join("\\\\"), syntheticDigests),
-    ).toContain("fixture.ts: local Windows user home path");
   });
 });

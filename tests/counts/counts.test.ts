@@ -3,38 +3,34 @@ import {
   BLUESKY_LIMIT,
   THREADS_LIMIT,
   X_LIMIT,
-  blueskyLength,
-  characterCount,
   getTextCounts,
   hasEnabledCount,
-  threadsLength,
-  wordCount,
-  xWeightedCount,
 } from "../../src/counts/index.js";
 
 describe("counts", () => {
   it("counts words and returns unclear when >5% of letters are unspaced scripts", () => {
-    expect(wordCount("")).toBe(0);
-    expect(wordCount("   ---  ")).toBe(0);
-    expect(wordCount("123")).toBe(1);
-    expect(wordCount("Hello, world! 42")).toBe(3);
-    expect(wordCount("日本語のテキストです")).toBe("unclear");
-    expect(wordCount("ภาษาไทย")).toBe("unclear");
+    expect(getTextCounts("", { words: true }).words).toBe(0);
+    expect(getTextCounts("   ---  ", { words: true }).words).toBe(0);
+    expect(getTextCounts("123", { words: true }).words).toBe(1);
+    expect(getTextCounts("Hello, world! 42", { words: true }).words).toBe(3);
+    expect(getTextCounts("日本語のテキストです", { words: true }).words).toBe("unclear");
+    expect(getTextCounts("ภาษาไทย", { words: true }).words).toBe("unclear");
     // 1 Japanese character out of 25 English letters (4% <= 5%) remains countable
-    expect(wordCount("a".repeat(25) + " 日")).toBe(2);
+    expect(getTextCounts("a".repeat(25) + " 日", { words: true }).words).toBe(2);
   });
 
   it("counts Unicode code points, Bluesky graphemes, Threads UTF-8 emoji bytes, and X weights", () => {
     const family = "👨‍👩‍👧‍👦"; // 7 code points, 1 grapheme, 25 UTF-8 bytes
-    expect(characterCount(family)).toBe(7);
-    expect(blueskyLength(family)).toBe(1);
-    expect(threadsLength(family)).toBe(25);
-    expect(threadsLength(`hi ${family}`)).toBe(3 + 25);
+    const counts = getTextCounts(family);
+    expect(counts.chars).toBe(7);
+    expect(counts.bluesky?.count).toBe(1);
+    expect(counts.threads?.count).toBe(25);
+    expect(getTextCounts(`hi ${family}`, { threads: true }).threads?.count).toBe(3 + 25);
 
-    // X counts URLs as 23 weighted chars and empty string as 0 (not over!)
-    expect(xWeightedCount("")).toBe(0);
-    expect(xWeightedCount("https://example.com/a/very/long/path/here")).toBe(23);
-    expect(xWeightedCount("日本語")).toBe(6);
+    // X counts URLs as 23 weighted chars and empty string as 0 (not over)
+    expect(getTextCounts("", { x: true }).x?.count).toBe(0);
+    expect(getTextCounts("https://example.com/a/very/long/path/here", { x: true }).x?.count).toBe(23);
+    expect(getTextCounts("日本語", { x: true }).x?.count).toBe(6);
   });
 
   it("respects switches in getTextCounts and hasEnabledCount", () => {

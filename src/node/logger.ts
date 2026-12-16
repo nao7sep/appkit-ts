@@ -1,12 +1,12 @@
 import { appendFile, mkdir, open } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import {
   maskCredentials,
   sanitizeSecrets,
   serializeError,
 } from "../core/credentials.js";
 import { utcStamp } from "../core/time.js";
-import { tightenOpenFilePermissions } from "./api-keys.js";
+import { claimUniqueSessionFile, tightenHandlePermissions } from "./internal.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -58,7 +58,7 @@ export interface SessionLoggerOptions {
   readonly now?: () => Date;
   /** Optional stderr writer (defaults to `process.stderr.write`). */
   readonly writeStderr?: (line: string) => void;
-  /** Optional hook receiving each sanitized log record after serialization (return value and sync/async errors are ignored). */
+  /** Optional hook receiving each sanitized log record after serialization. */
   readonly onLog?: (entry: Record<string, unknown>) => unknown;
   /** Optional override for masking free-form message strings. */
   readonly maskMessage?: (message: string, secrets: readonly string[]) => string;
@@ -67,36 +67,6 @@ export interface SessionLoggerOptions {
     data: Record<string, unknown>,
     secrets: readonly string[],
   ) => unknown;
-}
-
-/**
- * Claim a unique `<stem>.jsonl` (or `<stem>-2.jsonl`, `<stem>-3.jsonl`, ...)
- * file inside `directory` using exclusive `wx` creation (`0o600`) and `0o700`
- * directory mode.
- */
-export async function claimUniqueSessionFile(
-  directory: string,
-  stem: string,
-): Promise<string> {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  for (let suffix = 1; ; suffix += 1) {
-    const filename = suffix === 1 ? `${stem}.jsonl` : `${stem}-${suffix}.jsonl`;
-    const candidate = join(directory, filename);
-    try {
-      const handle = await open(candidate, "wx", 0o600);
-      await handle.close();
-      return candidate;
-    } catch (error: unknown) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        (error as NodeJS.ErrnoException).code === "EEXIST"
-      ) {
-        continue;
-      }
-      throw error;
-    }
-  }
 }
 
 function defaultWriteStderr(line: string): void {
@@ -126,6 +96,7 @@ export function createSessionLogger(
 
   const secrets = new Set<string>();
   let resolvedFilePath: string | null = fixedLogFile;
+  let ensuredFixedLogFile = false;
   let warnedWriteFailure = false;
   let warnedPermissionFailure = false;
   let closed = false;
@@ -134,23 +105,6 @@ export function createSessionLogger(
 
   function activeSecrets(): string[] {
     return [...secrets];
-  }
-
-  function safeMaskMessage(text: string, extraSecrets: readonly string[]): string {
-    try {
-      return maskMessage(text, extraSecrets);
-    } catch {
-      return maskCredentials(text, extraSecrets);
-    }
-  }
-
-  function notifyHook(entry: Record<string, unknown>): void {
-    if (abandoned || !onLog) return;
-    try {
-      Promise.resolve(onLog(entry)).catch(() => {});
-    } catch {
-      // Never let an observer hook drop or break diagnostic log delivery.
-    }
   }
 
   function serializeRecord(
@@ -182,29 +136,25 @@ export function createSessionLogger(
       line = JSON.stringify(envelope);
       record = envelope;
     } catch (serializationError: unknown) {
-      let rawReason: string;
-      try {
-        rawReason =
-          serializationError instanceof Error
-            ? String(serializationError.message)
-            : String(serializationError);
-      } catch {
-        rawReason = "Unknown serialization error";
-      }
-      const reason = safeMaskMessage(rawReason, extraSecrets);
+      const rawReason =
+        serializationError instanceof Error
+          ? String(serializationError.message)
+          : String(serializationError);
       const fallback: Record<string, unknown> = {
         time,
         level: "warn",
         event: "log.serialization_failed",
         message: "Log event data could not be serialized.",
         originalEvent: event,
-        reason,
+        reason: maskCredentials(rawReason, extraSecrets),
       };
       line = JSON.stringify(fallback);
       record = fallback;
     }
 
-    notifyHook(record);
+    if (!abandoned && onLog) {
+      onLog(record);
+    }
     return line;
   }
 
@@ -220,14 +170,15 @@ export function createSessionLogger(
       if (abandoned) return;
 
       try {
-        if (fixedLogFile !== null) {
+        if (fixedLogFile !== null && !ensuredFixedLogFile) {
           await mkdir(dirname(fixedLogFile), { recursive: true, mode: 0o700 });
           const handle = await open(fixedLogFile, "a", 0o600);
           let permissionWarning: string | null = null;
           try {
-            permissionWarning = await tightenOpenFilePermissions(handle, "log file");
+            permissionWarning = await tightenHandlePermissions(handle, 0o600, "log file");
             if (permissionWarning === null) {
               await handle.writeFile(`${line}\n`, "utf8");
+              ensuredFixedLogFile = true;
             }
           } finally {
             await handle.close().catch(() => {});
@@ -242,7 +193,7 @@ export function createSessionLogger(
                   event: "log.write_failed",
                   message:
                     "Failed to restrict log file permissions; falling back to stderr for failed entries.",
-                  reason: safeMaskMessage(permissionWarning, activeSecrets()),
+                  reason: maskCredentials(permissionWarning, activeSecrets()),
                 }),
               );
             }
@@ -264,14 +215,13 @@ export function createSessionLogger(
             writeError instanceof Error
               ? writeError.message
               : String(writeError);
-          const reason = safeMaskMessage(rawReason, activeSecrets());
           writeStderr(
             JSON.stringify({
               time: now().toISOString(),
               level: "warn",
               event: "log.write_failed",
               message: "Failed to write log entry to disk; falling back to stderr for failed entries.",
-              reason,
+              reason: maskCredentials(rawReason, activeSecrets()),
             }),
           );
         }

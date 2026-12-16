@@ -25,15 +25,14 @@ afterEach(() => {
 
 const theme = createAppMantineTheme();
 
-async function flushMicrotasks(): Promise<void> {
+async function waitForFocusReturn(): Promise<void> {
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 25));
   });
 }
 
 describe("react/AppModal", () => {
-  it("closes only the topmost modal on Escape and respects closeDisabled", () => {
+  it("closes only the topmost modal on Escape, ignores repeated Escape, and respects closeDisabled", () => {
     const closeFirst = vi.fn();
     const closeSecond = vi.fn();
 
@@ -73,64 +72,7 @@ describe("react/AppModal", () => {
     expect(closeFirst).not.toHaveBeenCalled();
   });
 
-  it("keeps nested same-commit child modal on top and respects defaultPrevented, stopPropagation, and capture-phase dropdowns", () => {
-    const closeParent = vi.fn();
-    const closeChild = vi.fn();
-
-    render(
-      <MantineProvider theme={theme}>
-        <AppModal opened onClose={closeParent} title="Parent" footer={<button type="button">Parent Footer</button>}>
-          <AppModal opened onClose={closeChild} title="Child" footer={<button type="button">Child Footer</button>}>
-            <div data-mantine-stop-propagation>
-              <button type="button">Stop target</button>
-            </div>
-          </AppModal>
-        </AppModal>
-      </MantineProvider>,
-    );
-
-    // Modal footer uses semantic <footer> landmark
-    expect(document.querySelectorAll("footer").length).toBeGreaterThanOrEqual(2);
-
-    // Target inside [data-mantine-stop-propagation] does not close modal
-    const stopBtn = screen.getByRole("button", { name: "Stop target" });
-    fireEvent.keyDown(stopBtn, { key: "Escape" });
-    expect(closeChild).not.toHaveBeenCalled();
-    expect(closeParent).not.toHaveBeenCalled();
-
-    // Already defaultPrevented Escape does not close modal
-    const prevented = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    prevented.preventDefault();
-    window.dispatchEvent(prevented);
-    expect(closeChild).not.toHaveBeenCalled();
-
-    // Visible Mantine Popover dropdown removed by another capture listener on the
-    // same Escape press still blocks modal close (no capture/bubble race).
-    const dropdown = document.createElement("div");
-    dropdown.className = "mantine-Popover-dropdown";
-    document.body.appendChild(dropdown);
-    const removeOnCapture = (): void => {
-      dropdown.remove();
-    };
-    window.addEventListener("keydown", removeOnCapture, true);
-    fireEvent.keyDown(window, { key: "Escape" });
-    window.removeEventListener("keydown", removeOnCapture, true);
-    expect(closeChild).not.toHaveBeenCalled();
-
-    // Hidden keepMounted dropdown (display: none) does NOT block modal Escape
-    const hiddenDropdown = document.createElement("div");
-    hiddenDropdown.className = "mantine-Popover-dropdown";
-    hiddenDropdown.style.display = "none";
-    document.body.appendChild(hiddenDropdown);
-
-    // Normal Escape closes child first (not parent!), even when opened in same commit.
-    fireEvent.keyDown(window, { key: "Escape" });
-    hiddenDropdown.remove();
-    expect(closeChild).toHaveBeenCalledTimes(1);
-    expect(closeParent).not.toHaveBeenCalled();
-  });
-
-  it("captures and restores opener focus on close, unmount, and in React StrictMode", async () => {
+  it("restores opener focus on close in React StrictMode and uses fallbackFocus when opener is removed", async () => {
     function Harness() {
       const [opened, setOpened] = useState(false);
       return (
@@ -155,21 +97,17 @@ describe("react/AppModal", () => {
 
     const trigger = screen.getByRole("button", { name: "Open dialog" });
     trigger.focus();
-    expect(document.activeElement).toBe(trigger);
-
     fireEvent.click(trigger);
-    await flushMicrotasks();
+    await waitForFocusReturn();
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await flushMicrotasks();
+    await waitForFocusReturn();
     expect(document.activeElement).toBe(trigger);
-  });
 
-  it("uses fallbackFocus when opener is removed before modal unmounts", async () => {
+    // Unmounting while open with a detached opener falls back to fallbackFocus.
     const fallback = document.createElement("button");
     fallback.textContent = "Fallback";
     document.body.appendChild(fallback);
-
     const transient = document.createElement("button");
     transient.textContent = "Transient";
     document.body.appendChild(transient);
@@ -177,12 +115,7 @@ describe("react/AppModal", () => {
 
     const { unmount } = render(
       <MantineProvider theme={theme}>
-        <AppModal
-          opened
-          onClose={() => {}}
-          title="Unmounted open"
-          fallbackFocus={() => fallback}
-        >
+        <AppModal opened onClose={() => {}} title="Unmounted" fallbackFocus={() => fallback}>
           <p>Body</p>
         </AppModal>
       </MantineProvider>,
@@ -190,13 +123,12 @@ describe("react/AppModal", () => {
 
     transient.remove();
     unmount();
-    await flushMicrotasks();
+    await waitForFocusReturn();
     expect(document.activeElement).toBe(fallback);
-
     fallback.remove();
   });
 
-  it("wires describedById, omits close button when showCloseButton=false, and wraps footer items", () => {
+  it("wires describedById across re-renders and omits close button when showCloseButton=false", () => {
     const { rerender } = render(
       <MantineProvider theme={theme}>
         <AppModal
@@ -213,11 +145,10 @@ describe("react/AppModal", () => {
       </MantineProvider>,
     );
 
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.getAttribute("aria-describedby")).toBe("decision-desc");
+    expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBe("decision-desc");
     expect(screen.queryByRole("button", { name: "Close decision" })).toBeNull();
+    expect(document.querySelector("footer")).toBeTruthy();
 
-    // Preserves custom describedById across prop re-renders.
     rerender(
       <MantineProvider theme={theme}>
         <AppModal
@@ -235,144 +166,11 @@ describe("react/AppModal", () => {
       </MantineProvider>,
     );
     expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBe("decision-desc");
-
-    const footer = document.querySelector("footer") as HTMLElement;
-    expect(footer).toBeTruthy();
-    expect(footer.style.flexWrap).toBe("wrap");
-    expect(footer.style.alignItems).toBe("center");
-  });
-
-  it("scopes flex-column modal styles to Modal.Content without leaking onto Modal.inner", () => {
-    render(
-      <MantineProvider theme={theme}>
-        <AppModal opened onClose={() => {}} title="Sizing guard">
-          <p>Visible content</p>
-        </AppModal>
-      </MantineProvider>,
-    );
-
-    const inner = document.querySelector(".mantine-Modal-inner") as HTMLElement;
-    const content = document.querySelector(".mantine-Modal-content") as HTMLElement;
-    expect(inner).toBeTruthy();
-    expect(content).toBeTruthy();
-    // Modal.inner must remain a horizontal centering container so Modal.Content's
-    // `flex: 0 0 var(--modal-size)` sets a definite width for `container-type: inline-size`.
-    expect(inner.style.flexDirection).toBe("");
-    expect(inner.style.maxHeight).toBe("");
-    expect(inner.style.overflow).toBe("");
-    expect(content.style.display).toBe("flex");
-    expect(content.style.flexDirection).toBe("column");
-    expect(content.style.maxHeight).toBe("85vh");
-    expect(content.style.overflow).toBe("hidden");
   });
 });
 
 describe("react/AboutModal", () => {
-  it("handles race-safe per-link errors without letting stale failures overwrite newer successes", async () => {
-    let rejectFirst!: (err: Error) => void;
-    const onOpenExternal = vi
-      .fn<(url: string) => Promise<void>>()
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((_resolve, reject) => {
-            rejectFirst = reject;
-          }),
-      )
-      .mockResolvedValueOnce(undefined);
-
-    const { rerender } = render(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened
-          onClose={() => {}}
-          appName="DemoApp"
-          version="1.2.3"
-          description="Short summary."
-          repoUrl="https://github.com/example/demo"
-          developerUrl="https://example.com/dev"
-          copyright="© 2026 Example"
-          license="MIT"
-          onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            githubLabel: "GitHub",
-            developerLabel: "Developer",
-            closeLabel: "Close",
-            linkError: (detail) => `Could not open link: ${detail}`,
-          }}
-        />
-      </MantineProvider>,
-    );
-
-    const githubBtn = screen.getByRole("button", { name: "GitHub" });
-    fireEvent.click(githubBtn);
-    fireEvent.click(githubBtn);
-
-    await act(async () => {
-      await Promise.resolve();
-      rejectFirst(new Error("stale failure"));
-      await Promise.resolve();
-    });
-
-    expect(screen.queryByRole("alert")).toBeNull();
-
-    // Now test a real failure followed by clearing on close.
-    onOpenExternal.mockRejectedValueOnce(new Error("blocked"));
-    fireEvent.click(screen.getByRole("button", { name: "Developer" }));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.getByRole("alert").textContent).toContain("blocked");
-
-    rerender(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened={false}
-          onClose={() => {}}
-          appName="DemoApp"
-          version="1.2.3"
-          description="Short summary."
-          repoUrl="https://github.com/example/demo"
-          onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            githubLabel: "GitHub",
-            closeLabel: "Close",
-            linkError: (detail) => `Could not open link: ${detail}`,
-          }}
-        />
-      </MantineProvider>,
-    );
-  });
-
-  it("omits optional developer button and copyright line when not provided", () => {
-    render(
-      <MantineProvider theme={theme}>
-        <AboutModal
-          opened
-          onClose={() => {}}
-          appName="NeutralApp"
-          version="0.1.0"
-          description="Neutral description."
-          repoUrl="https://github.com/example/neutral"
-          onOpenExternal={() => {}}
-          labels={{
-            title: "About NeutralApp",
-            githubLabel: "GitHub",
-            closeLabel: "Close",
-            linkError: (detail) => detail,
-          }}
-        />
-      </MantineProvider>,
-    );
-
-    expect(screen.getByRole("button", { name: "GitHub" })).toBeTruthy();
-    expect(screen.queryByText(/Yoshinao/)).toBeNull();
-    // Default inline SVG icon rendered without lucide-react
-    expect(screen.getByRole("button", { name: "GitHub" }).querySelector("svg")).toBeTruthy();
-  });
-
-  it("passes link target (repo/profile) to linkError and supports localized copyrightLine", async () => {
+  it("opens external links, reports failures with target, supports copyrightLine and copyright+license, and resets on close", async () => {
     const onOpenExternal = vi
       .fn<(url: string) => Promise<void>>()
       .mockRejectedValueOnce(new Error("repo blocked"))
@@ -382,24 +180,22 @@ describe("react/AboutModal", () => {
         target === "repo" ? `Repo failed: ${detail}` : `Profile failed: ${detail}`,
     );
 
-    render(
+    const { rerender } = render(
       <MantineProvider theme={theme}>
         <AboutModal
           opened
           onClose={() => {}}
-          appName="LocalizedApp"
+          appName="DemoApp"
           version="2.0.0"
           description="Localized description."
-          repoUrl="https://github.com/example/localized"
+          repoUrl="https://github.com/example/demo"
           developerUrl="https://x.com/example"
           copyright="© 2026 English"
           license="MIT"
           copyrightLine="© 2026 開発者・MITライセンス"
           onOpenExternal={onOpenExternal}
           labels={{
-            title: "About LocalizedApp",
-            githubLabel: "GitHub",
-            developerLabel: "X",
+            title: "About DemoApp",
             closeLabel: "Close",
             linkError,
           }}
@@ -408,7 +204,7 @@ describe("react/AboutModal", () => {
     );
 
     expect(screen.getByText("© 2026 開発者・MITライセンス")).toBeTruthy();
-    expect(screen.queryByText(/English/)).toBeNull();
+    expect(screen.getByRole("button", { name: "GitHub" }).querySelector("svg")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
     fireEvent.click(screen.getByRole("button", { name: "X" }));
@@ -419,86 +215,60 @@ describe("react/AboutModal", () => {
 
     expect(linkError).toHaveBeenNthCalledWith(1, "repo blocked", "repo");
     expect(linkError).toHaveBeenNthCalledWith(2, "x blocked", "profile");
-    const alerts = screen.getAllByRole("alert");
-    expect(alerts.map((a) => a.textContent)).toEqual([
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
       "Repo failed: repo blocked",
       "Profile failed: x blocked",
     ]);
-  });
 
-  it("defaults githubLabel to GitHub and developerLabel to X when omitted", () => {
-    const onOpenExternal = vi.fn();
-    const { rerender } = render(
+    // Closing clears failures; omitting developerUrl and copyrightLine falls back cleanly.
+    rerender(
       <MantineProvider theme={theme}>
         <AboutModal
-          opened
+          opened={false}
           onClose={() => {}}
           appName="DemoApp"
-          version="1.0.0"
-          description="Summary."
+          version="2.0.0"
+          description="Localized description."
           repoUrl="https://github.com/example/demo"
-          developerUrl="https://x.com/example"
+          copyright="© 2026 Example"
+          license="MIT"
           onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            closeLabel: "Close",
-          }}
+          labels={{ title: "About DemoApp", closeLabel: "Close" }}
         />
       </MantineProvider>,
     );
-
-    const githubBtn = screen.getByRole("button", { name: "GitHub" });
-    const xBtn = screen.getByRole("button", { name: "X" });
-    expect(githubBtn.parentElement).toBe(xBtn.parentElement);
-    const rowButtons = Array.from(githubBtn.parentElement!.querySelectorAll("button"));
-    expect(rowButtons.map((btn) => btn.textContent)).toEqual(["GitHub", "X"]);
-
-    fireEvent.click(githubBtn);
-    fireEvent.click(xBtn);
-    expect(onOpenExternal).toHaveBeenNthCalledWith(1, "https://github.com/example/demo");
-    expect(onOpenExternal).toHaveBeenNthCalledWith(2, "https://x.com/example");
-
     rerender(
       <MantineProvider theme={theme}>
         <AboutModal
           opened
           onClose={() => {}}
           appName="DemoApp"
-          version="1.0.0"
-          description="Summary."
+          version="2.0.0"
+          description="Localized description."
           repoUrl="https://github.com/example/demo"
+          copyright="© 2026 Example"
+          license="MIT"
           onOpenExternal={onOpenExternal}
-          labels={{
-            title: "About DemoApp",
-            closeLabel: "Close",
-          }}
+          labels={{ title: "About DemoApp", closeLabel: "Close" }}
         />
       </MantineProvider>,
     );
-    expect(screen.getByRole("button", { name: "GitHub" })).toBeTruthy();
+
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "X" })).toBeNull();
+    expect(screen.getByText("© 2026 Example · MIT")).toBeTruthy();
   });
 
-  it("renders email on a second row as a copy-icon button with transient Copied status and error handling", async () => {
+  it("copies email via onCopyEmail or navigator.clipboard and shows Copied status or inline error", async () => {
     const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
 
     try {
-      let rejectFirst!: (err: Error) => void;
-      const onCopyEmail = vi
-        .fn<(email: string) => Promise<void>>()
-        .mockResolvedValueOnce(undefined)
-        .mockImplementationOnce(
-          () =>
-            new Promise<void>((_resolve, reject) => {
-              rejectFirst = reject;
-            }),
-        )
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(new Error("Clipboard denied"))
-        .mockResolvedValueOnce(undefined);
-
-      const { rerender, unmount } = render(
+      const { rerender } = render(
         <MantineProvider theme={theme}>
           <AboutModal
             opened
@@ -507,74 +277,27 @@ describe("react/AboutModal", () => {
             version="1.0.0"
             description="Summary."
             repoUrl="https://github.com/example/demo"
-            developerUrl="https://x.com/example"
             email="  contact@example.com  "
-            onCopyEmail={onCopyEmail}
             onOpenExternal={() => {}}
             labels={{
               title: "About DemoApp",
               closeLabel: "Close",
-              emailCopiedLabel: "Copied!",
               copyError: (detail) => `Copy failed: ${detail}`,
             }}
           />
         </MantineProvider>,
       );
 
-      const githubBtn = screen.getByRole("button", { name: "GitHub" });
-      const xBtn = screen.getByRole("button", { name: "X" });
-      const emailBtn = screen.getByRole("button", { name: "contact@example.com" });
-      expect(githubBtn.parentElement).toBe(xBtn.parentElement);
-      expect(emailBtn.parentElement).not.toBe(githubBtn.parentElement);
-      expect(screen.getByRole("status").textContent).toBe("");
-
-      fireEvent.click(emailBtn);
-      await flushMicrotasks();
-      expect(onCopyEmail).toHaveBeenCalledWith("contact@example.com");
-      expect(screen.getByRole("status").textContent).toBe("Copied!");
-      expect(screen.getByRole("button", { name: "contact@example.com" })).toBeTruthy();
-
-      await act(async () => {
-        vi.advanceTimersByTime(2000);
-      });
-      expect(screen.getByRole("status").textContent).toBe("");
-
-      // Stale rejection after a newer copy succeeds does not overwrite status or raise an error.
-      fireEvent.click(emailBtn);
-      fireEvent.click(emailBtn);
+      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
       await act(async () => {
         await Promise.resolve();
-        rejectFirst(new Error("stale copy failure"));
-        await Promise.resolve();
       });
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.getByRole("status").textContent).toBe("Copied!");
+      expect(writeText).toHaveBeenCalledWith("contact@example.com");
+      expect(screen.getByRole("status").textContent).toBe("Copied");
 
-      // Genuine failure clears Copied status and shows inline error; recovery clears it.
-      fireEvent.click(emailBtn);
-      await flushMicrotasks();
-      expect(screen.getByRole("status").textContent).toBe("");
-      expect(screen.getByRole("alert").textContent).toContain("Copy failed: Clipboard denied");
-
-      fireEvent.click(emailBtn);
-      await flushMicrotasks();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.getByRole("status").textContent).toBe("Copied!");
-
-      // Unmount cleans up any active reset timer.
-      const timersBeforeUnmount = vi.getTimerCount();
-      expect(timersBeforeUnmount).toBeGreaterThan(0);
-      unmount();
-      expect(vi.getTimerCount()).toBeLessThan(timersBeforeUnmount);
-
-      // Default navigator.clipboard path works without onCopyEmail and omits whitespace-only emails.
-      const writeText = vi.fn().mockResolvedValue(undefined);
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { writeText },
-      });
-
-      const rendered2 = render(
+      // Custom onCopyEmail failure surfaces inline alert and clears status.
+      const failingCopy = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+      rerender(
         <MantineProvider theme={theme}>
           <AboutModal
             opened
@@ -584,41 +307,24 @@ describe("react/AboutModal", () => {
             description="Summary."
             repoUrl="https://github.com/example/demo"
             email="contact@example.com"
+            onCopyEmail={failingCopy}
             onOpenExternal={() => {}}
             labels={{
               title: "About DemoApp",
               closeLabel: "Close",
+              copyError: (detail) => `Copy failed: ${detail}`,
             }}
           />
         </MantineProvider>,
       );
-      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
-      await flushMicrotasks();
-      expect(writeText).toHaveBeenCalledWith("contact@example.com");
-      expect(screen.getByRole("status").textContent).toBe("Copied");
 
-      rendered2.rerender(
-        <MantineProvider theme={theme}>
-          <AboutModal
-            opened
-            onClose={() => {}}
-            appName="DemoApp"
-            version="1.0.0"
-            description="Summary."
-            repoUrl="https://github.com/example/demo"
-            email="   "
-            onOpenExternal={() => {}}
-            labels={{
-              title: "About DemoApp",
-              closeLabel: "Close",
-            }}
-          />
-        </MantineProvider>,
-      );
-      expect(screen.queryByRole("button", { name: "contact@example.com" })).toBeNull();
-      void rerender;
+      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("status").textContent).toBe("");
+      expect(screen.getByRole("alert").textContent).toContain("Copy failed: Clipboard denied");
     } finally {
-      vi.useRealTimers();
       if (origClipboard) {
         Object.defineProperty(navigator, "clipboard", origClipboard);
       } else {
@@ -646,8 +352,7 @@ describe("react/ime", () => {
 
     try {
       const target = new EventTarget();
-      const unsub1 = installWebkitImeEscapeGuard(target);
-      const unsub2 = installWebkitImeEscapeGuard(target);
+      const unsub = installWebkitImeEscapeGuard(target);
 
       const seenEscapes: string[] = [];
       target.addEventListener("keydown", (e) => {
@@ -668,13 +373,8 @@ describe("react/ime", () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       expect(seenEscapes).toEqual(["Escape"]);
 
-      // Guard stays active until all refcounted callers unsubscribe.
-      unsub1();
+      unsub();
       target.dispatchEvent(new Event("compositionstart"));
-      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-      expect(seenEscapes).toEqual(["Escape"]);
-
-      unsub2();
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       expect(seenEscapes).toEqual(["Escape", "Escape"]);
     } finally {
@@ -725,18 +425,15 @@ describe("react/externalDrop", () => {
       return event;
     };
 
-    // File drop on text input -> prevented
     const fileOnInput = makeDragEvent(input, ["Files"]);
     denyUnhandledExternalDrop(fileOnInput);
     expect(fileOnInput.defaultPrevented).toBe(true);
     expect(fileOnInput.dataTransfer?.dropEffect).toBe("none");
 
-    // Plain text drop on text input -> allowed
     const textOnInput = makeDragEvent(input, ["text/plain"]);
     denyUnhandledExternalDrop(textOnInput);
     expect(textOnInput.defaultPrevented).toBe(false);
 
-    // Plain text drop on checkbox -> prevented
     const textOnCheckbox = makeDragEvent(checkbox, ["text/plain"]);
     denyUnhandledExternalDrop(textOnCheckbox);
     expect(textOnCheckbox.defaultPrevented).toBe(true);

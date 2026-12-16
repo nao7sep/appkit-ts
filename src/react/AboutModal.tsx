@@ -195,6 +195,7 @@ export function AboutModal({
 
   const handleOpenLink = async (key: LinkKey, url: string): Promise<void> => {
     const attempt = ++attemptsRef.current[key];
+    clearFailure(key);
     try {
       await onOpenExternal(url);
       if (attemptsRef.current[key] !== attempt) return;
@@ -210,6 +211,7 @@ export function AboutModal({
 
   const handleCopyEmail = async (value: string): Promise<void> => {
     const attempt = ++attemptsRef.current.copy;
+    clearFailure("copy");
     try {
       if (onCopyEmail) {
         await onCopyEmail(value);
@@ -243,7 +245,6 @@ export function AboutModal({
   };
 
   const dismissFailure = (key: FailureKey): void => {
-    attemptsRef.current[key] += 1;
     clearFailure(key);
   };
 

@@ -72,13 +72,67 @@ function isVisibleDropdownElement(el: Element): boolean {
   return true;
 }
 
+function resolvedZIndex(el: Element | null): number | null {
+  let current: Element | null = el;
+  while (current && current !== document.body && current !== document.documentElement) {
+    if (current instanceof HTMLElement) {
+      const inlineZ = current.style.zIndex;
+      if (inlineZ && inlineZ !== "auto") {
+        const parsed = Number.parseInt(inlineZ, 10);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        const computedZ = window.getComputedStyle(current).zIndex;
+        if (computedZ && computedZ !== "auto") {
+          const parsed = Number.parseInt(computedZ, 10);
+          if (Number.isFinite(parsed)) return parsed;
+        }
+      }
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function isOwnedOutsideModal(candidate: Element, contentEl: HTMLElement | null): boolean {
+  if (!contentEl) return false;
+  if (contentEl.contains(candidate)) return false;
+
+  const candidateId = candidate.getAttribute("id");
+  if (candidateId && typeof document !== "undefined") {
+    const triggers = document.querySelectorAll("[aria-controls]");
+    let foundAnyTrigger = false;
+    let ownedByModal = false;
+    for (const trigger of triggers) {
+      const controls = trigger.getAttribute("aria-controls")?.split(/\s+/) ?? [];
+      if (!controls.includes(candidateId)) continue;
+      foundAnyTrigger = true;
+      if (contentEl.contains(trigger)) {
+        ownedByModal = true;
+        break;
+      }
+    }
+    if (foundAnyTrigger && !ownedByModal) {
+      return true;
+    }
+  }
+
+  const modalZ = resolvedZIndex(contentEl);
+  const candidateZ = resolvedZIndex(candidate);
+  if (modalZ !== null && candidateZ !== null && candidateZ < modalZ) {
+    return true;
+  }
+
+  return false;
+}
+
 function hasOpenDropdownForModal(contentEl: HTMLElement | null): boolean {
   if (typeof document !== "undefined") {
     const candidates = document.querySelectorAll(
       '.mantine-Popover-dropdown, [data-menu-dropdown], [data-combobox-dropdown], [role="menu"]',
     );
     for (const candidate of candidates) {
-      if (isVisibleDropdownElement(candidate)) {
+      if (isVisibleDropdownElement(candidate) && !isOwnedOutsideModal(candidate, contentEl)) {
         return true;
       }
     }

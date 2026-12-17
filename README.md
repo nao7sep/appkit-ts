@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-Shared TypeScript foundation for Electron, React, and Node.js apps. Keeps core logic isolated from UI runtimes.
+Shared TypeScript foundation for Electron, React, and Node.js apps. It keeps core logic isolated from UI runtimes.
 
 > **Internal shared foundation (quasi-product):** This repository is published openly for transparency and reproducible source builds of the developer's own applications rather than as a general-purpose third-party framework. It is not published to the npm registry, carries no backwards-compatibility promise across versions, and has no external feature roadmap.
 

@@ -175,6 +175,7 @@ export function AppModal({
       const capturedOpener = openerRef.current;
       restoreTimerRef.current = setTimeout(() => {
         restoreTimerRef.current = null;
+        if (typeof document === 'undefined') return;
         if (document.activeElement && document.activeElement !== document.body) return;
         if (isUsableFocusTarget(capturedOpener)) {
           capturedOpener.focus();

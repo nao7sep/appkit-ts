@@ -54,6 +54,7 @@ async function storeBlobBytes(blobsDir: string, bytes: Buffer): Promise<string> 
 async function storeBlobFromFile(
   blobsDir: string,
   sourcePath: string,
+  expectedSha256?: string,
 ): Promise<{ readonly sha256: string; readonly bytes: number; readonly blobExisted: boolean }> {
   await mkdir(blobsDir, { recursive: true, mode: 0o700 });
   const stagingPath = tempPathFor(join(blobsDir, "staging"));
@@ -81,6 +82,11 @@ async function storeBlobFromFile(
     }
 
     const sha256 = hash.digest("hex");
+    if (expectedSha256 !== undefined && sha256 !== expectedSha256) {
+      throw new Error(
+        `Backup file digest mismatch for "${sourcePath}": expected ${expectedSha256}, got ${sha256}.`,
+      );
+    }
     await flushHandle(stagingHandle);
     await stagingHandle.close();
     stagingHandle = null;
@@ -309,7 +315,11 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
         return;
       }
 
-      const stored = await storeBlobFromFile(blobsDir, pathInput.filePath);
+      const stored = await storeBlobFromFile(
+        blobsDir,
+        pathInput.filePath,
+        pathInput.expectedSha256,
+      );
       sha256 = stored.sha256;
       byteSize = stored.bytes;
 

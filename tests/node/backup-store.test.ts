@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBackupStore } from "../../src/node/index.js";
 
 const tempDirs: string[] = [];
@@ -189,5 +190,48 @@ describe("node/backup-store conventions and extensions", () => {
       response: { text: "summary" },
       headers: { authorization: "Bearer [REDACTED]" },
     });
+  });
+
+  it("fails cleanly without persisting blob or manifest entry when expectedSha256 mismatches", async () => {
+    const root = await makeTempDir();
+    const backupsDir = join(root, "backups");
+    const sourcePath = join(root, "payload.txt");
+    await writeFile(sourcePath, "actual content", "utf8");
+    const actualSha = createHash("sha256").update("actual content").digest("hex");
+    const wrongSha = "0".repeat(64);
+    const onError = vi.fn();
+
+    const store = createBackupStore({
+      backupsDir,
+      session: "20261209-052000-utc",
+      onError,
+    });
+
+    await store.recordFile({
+      logicalPath: "docs/payload.txt",
+      filePath: sourcePath,
+      expectedSha256: wrongSha,
+    });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    const [err, ctx] = onError.mock.calls[0]!;
+    expect(ctx).toEqual({ kind: "file" });
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain(wrongSha);
+    expect((err as Error).message).toContain(actualSha);
+    expect(store.manifestPath()).toBeNull();
+    expect(await readdir(store.blobsDir)).toEqual([]);
+
+    // Subsequent valid write with matching expectedSha256 succeeds.
+    await store.recordFile({
+      logicalPath: "docs/payload.txt",
+      filePath: sourcePath,
+      expectedSha256: actualSha,
+    });
+    await store.close({ drain: true });
+
+    const manifest = JSON.parse((await readFile(store.manifestPath()!, "utf8")).trim());
+    expect(manifest.sha256).toBe(actualSha);
+    expect(await readFile(blobPath(store.blobsDir, actualSha), "utf8")).toBe("actual content");
   });
 });

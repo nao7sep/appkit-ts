@@ -143,6 +143,7 @@ export function createAppCssVariablesResolver(
       "--mantine-color-red-filled": "#c92a2a",
       "--mantine-color-red-filled-hover": "#a61e1e",
       "--mantine-color-red-light-color": "#a61e1e",
+      "--mantine-color-red-outline": "#c92a2a",
       "--mantine-color-red-text": "#c92a2a",
       "--mantine-color-teal-filled": "#087f5b",
       "--mantine-color-teal-filled-hover": "#066b4c",

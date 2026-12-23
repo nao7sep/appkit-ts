@@ -221,4 +221,25 @@ describe("node/api-keys store", () => {
     expect(validResult.permissionWarning).toBeNull();
     expect((await stat(validPath)).mode & 0o777).toBe(0o600);
   });
+
+  it("rejects non-plain-object keys values (arrays, null, primitives)", async () => {
+    const dir = await makeTempDir();
+    for (const [index, badKeys] of [[], null, "not-a-map", 42, true].entries()) {
+      const filePath = join(dir, `bad-keys-${index}.json`);
+      await writeFile(
+        filePath,
+        JSON.stringify({ format: "demo/api-keys@1", keys: badKeys }),
+        "utf8",
+      );
+      if (process.platform !== "win32") {
+        await chmod(filePath, 0o644);
+      }
+
+      const result = await readApiKeysFile(filePath, { owner: "demo" });
+      expect(result.status).toBe("invalid");
+      if (process.platform !== "win32") {
+        expect((await stat(filePath)).mode & 0o777).toBe(0o644);
+      }
+    }
+  });
 });

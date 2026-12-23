@@ -344,6 +344,105 @@ describe("react/AboutModal", () => {
     expect(screen.getByText("© 2026 Example · MIT")).toBeTruthy();
   });
 
+  it("ignores stale link rejections when superseded by a newer click or modal close", async () => {
+    const deferred = () => {
+      let resolve!: () => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const calls = [deferred(), deferred(), deferred(), deferred(), deferred()];
+    let callIndex = 0;
+    const onOpenExternal = vi.fn(() => calls[callIndex++]!.promise);
+
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened
+          onClose={() => {}}
+          appName="DemoApp"
+          version="1.0.0"
+          description="Summary."
+          repoUrl="https://github.com/example/demo"
+          developerUrl="https://x.com/example"
+          onOpenExternal={onOpenExternal}
+          labels={{ title: "About DemoApp", closeLabel: "Close" }}
+        />
+      </MantineProvider>,
+    );
+
+    const repoButton = screen.getByRole("button", { name: "GitHub" });
+    const devButton = screen.getByRole("button", { name: "X" });
+
+    // Older repo click rejecting after a newer repo click succeeds is ignored.
+    fireEvent.click(repoButton); // calls[0]
+    fireEvent.click(repoButton); // calls[1]
+    calls[1]!.resolve();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    calls[0]!.reject(new Error("stale repo error"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Older repo click rejecting after a newer repo click fails does not overwrite the newer error.
+    fireEvent.click(repoButton); // calls[2]
+    fireEvent.click(repoButton); // calls[3]
+    calls[3]!.reject(new Error("fresh repo error"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    calls[2]!.reject(new Error("outdated repo error"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["fresh repo error"]);
+
+    // Closing invalidates pending link requests while keeping other links independent until close.
+    fireEvent.click(devButton); // calls[4]
+    rerender(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened={false}
+          onClose={() => {}}
+          appName="DemoApp"
+          version="1.0.0"
+          description="Summary."
+          repoUrl="https://github.com/example/demo"
+          developerUrl="https://x.com/example"
+          onOpenExternal={onOpenExternal}
+          labels={{ title: "About DemoApp", closeLabel: "Close" }}
+        />
+      </MantineProvider>,
+    );
+    rerender(
+      <MantineProvider theme={theme}>
+        <AboutModal
+          opened
+          onClose={() => {}}
+          appName="DemoApp"
+          version="1.0.0"
+          description="Summary."
+          repoUrl="https://github.com/example/demo"
+          developerUrl="https://x.com/example"
+          onOpenExternal={onOpenExternal}
+          labels={{ title: "About DemoApp", closeLabel: "Close" }}
+        />
+      </MantineProvider>,
+    );
+    calls[4]!.reject(new Error("closed dev error"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("copies email via onCopyEmail or navigator.clipboard and shows Copied status or inline error", async () => {
     const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writeText = vi.fn().mockResolvedValue(undefined);

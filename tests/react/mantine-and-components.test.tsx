@@ -106,6 +106,8 @@ describe("react/mantineTheme", () => {
     expect(contrastRatio("#ffffff", resolved.light["--mantine-color-red-filled"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#ffffff", resolved.light["--mantine-color-teal-filled"]!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-red-light-color"]!, "#ffe3e3")).toBeGreaterThanOrEqual(4.5);
+    expect(resolved.light["--mantine-color-red-outline"]).toBe("#c92a2a");
+    expect(contrastRatio(resolved.light["--mantine-color-red-outline"]!, "#ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-teal-light-color"]!, "#c3fae8")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-yellow-light-color"]!, "#fff3bf")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolved.light["--mantine-color-orange-light-color"]!, "#ffe8cc")).toBeGreaterThanOrEqual(4.5);

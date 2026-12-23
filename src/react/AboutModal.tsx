@@ -140,6 +140,7 @@ export function AboutModal({
   const [failures, setFailures] = useState<Partial<Record<FailureKey, string>>>({});
   const [emailCopied, setEmailCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linkRequestRef = useRef<Record<LinkKey, number>>({ repo: 0, developer: 0 });
 
   const resolvedEmail = email?.trim() || null;
 
@@ -148,6 +149,11 @@ export function AboutModal({
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
+  };
+
+  const invalidateLinkRequests = (): void => {
+    linkRequestRef.current.repo += 1;
+    linkRequestRef.current.developer += 1;
   };
 
   const clearFailure = (key: FailureKey): void => {
@@ -162,10 +168,14 @@ export function AboutModal({
   useEffect(() => {
     if (!opened) {
       clearCopyTimer();
+      invalidateLinkRequests();
       setEmailCopied(false);
       setFailures({});
     }
-    return clearCopyTimer;
+    return () => {
+      clearCopyTimer();
+      invalidateLinkRequests();
+    };
   }, [opened]);
 
   useEffect(() => {
@@ -175,10 +185,12 @@ export function AboutModal({
   }, [resolvedEmail]);
 
   const handleOpenLink = async (key: LinkKey, url: string): Promise<void> => {
+    const requestId = ++linkRequestRef.current[key];
     clearFailure(key);
     try {
       await onOpenExternal(url);
     } catch (error: unknown) {
+      if (linkRequestRef.current[key] !== requestId) return;
       const detail = errorDetail(error);
       const target: AboutLinkTarget = key === "repo" ? "repo" : "profile";
       const message = labels.linkError ? labels.linkError(detail, target) : detail;

@@ -77,12 +77,43 @@ describe("core/credentials", () => {
     expect(maskCredentials("Cookie: session=secretvalue; theme=dark")).toBe(
       `Cookie: ${REDACTED}`,
     );
+    expect(maskCredentials("Cookie: [REDACTED]")).toBe(`Cookie: ${REDACTED}`);
+    expect(maskCredentials("Cookie:   [REDACTED]")).toBe(`Cookie:   ${REDACTED}`);
+    expect(maskCredentials("Set-Cookie: [REDACTED]")).toBe(`Set-Cookie: ${REDACTED}`);
+    expect(maskCredentials("Cookies: a=1; b=2")).toBe(`Cookies: ${REDACTED}`);
+    expect(maskCredentials("cookie: [REDACTED]; session=leak")).toBe(
+      `cookie: ${REDACTED}`,
+    );
+    expect(maskCredentials(`cookie${" ".repeat(20_000)}: `)).toBe(
+      `cookie${" ".repeat(20_000)}: `,
+    );
+    expect(maskCredentials(`cookie: ${" ".repeat(20_000)}`)).toBe(
+      `cookie: ${" ".repeat(20_000)}`,
+    );
+    expect(maskCredentials('{"cookies": "sid=abc", "x-key": "flux_secret_99"}')).toBe(
+      `{"cookies": "${REDACTED}", "x-key": "${REDACTED}"}`,
+    );
+    expect(maskCredentials("x-key: flux_secret_99 x_key=flux_secret_88")).toBe(
+      `x-key: ${REDACTED} x_key=${REDACTED}`,
+    );
+    const maskedPotUrl = maskCredentials(
+      "https://media.example/videoplayback?pot=secret_po_token&itag=140&ok=1",
+    );
+    expect(maskedPotUrl).toBe(
+      `https://media.example/videoplayback?pot=${REDACTED}&itag=140&ok=1`,
+    );
+    expect(maskCredentials(maskedPotUrl)).toBe(maskedPotUrl);
+    expect(maskCredentials("https://media.example/v?itag=140&pot=secret_po_token")).toBe(
+      `https://media.example/v?itag=140&pot=${REDACTED}`,
+    );
   });
 
   it("recursively sanitizes objects, headers, Maps, Sets, BigInt, binary views, and cycles", () => {
     const cyclic: Record<string, unknown> = {
       authorization: "Bearer raw-token-999999",
       api_key: "top-secret-key-999",
+      cookies: ["sid=123"],
+      "x-key": "flux-secret-key-123",
       "x-amz-signature": "aws-sig-123",
       "x-goog-signature": "goog-sig-456",
       signature: "raw-sig-789",
@@ -90,7 +121,7 @@ describe("core/credentials", () => {
       nested: { note: "uses my-secret-token-42" },
       big: 42n,
       bytes: new Uint8Array([1, 2, 3]),
-      map: new Map([["x-api-key", "hidden"], ["safe", "ok"]]),
+      map: new Map([["x-api-key", "hidden"], ["x-key", "flux-hidden"], ["cookies", "a=1"], ["safe", "ok"]]),
       set: new Set(["my-secret-token-42"]),
     };
     cyclic.self = cyclic;
@@ -99,9 +130,13 @@ describe("core/credentials", () => {
     const json = JSON.stringify(sanitized);
     expect(json).not.toContain("raw-token-999999");
     expect(json).not.toContain("top-secret-key-999");
+    expect(json).not.toContain("flux-secret-key-123");
+    expect(json).not.toContain("sid=123");
     expect(json).not.toContain("my-secret-token-42");
     expect(sanitized.authorization).toBe(`Bearer ${REDACTED}`);
     expect(sanitized.api_key).toBe(REDACTED);
+    expect(sanitized.cookies).toBe(REDACTED);
+    expect(sanitized["x-key"]).toBe(REDACTED);
     expect(sanitized["x-amz-signature"]).toBe(REDACTED);
     expect(sanitized["x-goog-signature"]).toBe(REDACTED);
     expect(sanitized.signature).toBe(REDACTED);
@@ -110,6 +145,8 @@ describe("core/credentials", () => {
     expect(sanitized.big).toBe("42n");
     expect(sanitized.bytes).toBe("[Uint8Array bytes=3]");
     expect((sanitized.map as Record<string, unknown>)["x-api-key"]).toBe(REDACTED);
+    expect((sanitized.map as Record<string, unknown>)["x-key"]).toBe(REDACTED);
+    expect((sanitized.map as Record<string, unknown>).cookies).toBe(REDACTED);
   });
 
   it("serializes Error, cause, AggregateError, and circular Error causes", () => {

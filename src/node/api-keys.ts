@@ -197,6 +197,13 @@ export async function readApiKeysFile(
         permissionWarning: looseWarning,
       };
     }
+    if (Object.hasOwn(parsed, "keys") && !isRecord(parsed.keys)) {
+      return {
+        status: "invalid",
+        reason: 'Expected "keys" to be a JSON object.',
+        permissionWarning: looseWarning,
+      };
+    }
 
     const permissionWarning = looseMode
       ? await tightenOpenFilePermissions(handle, "API keys file")

@@ -50,7 +50,8 @@ export interface ShortPathProps {
  * Render a file path that truncates from the middle of its directory prefix
  * while preserving the final separator and segment (`dir…/file.ext` or
  * `C:\dir…\file.ext`) and keeping the full path in DOM text and `title` for
- * accessibility and clipboard selection.
+ * accessibility and clipboard selection. Forces `dir="ltr"` so path segments
+ * and separators never reverse in RTL layouts.
  */
 export function ShortPath({ path, className, title, style }: ShortPathProps) {
   const { head, tail } = splitPath(path);
@@ -62,6 +63,7 @@ export function ShortPath({ path, className, title, style }: ShortPathProps) {
 
   return (
     <span
+      dir="ltr"
       className={className}
       title={title ?? path}
       style={{

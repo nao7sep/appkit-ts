@@ -14,12 +14,16 @@ const DEFAULT_UI_FONT_FAMILY =
 const DEFAULT_MONO_FONT_FAMILY =
   'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)';
 
+export const MODAL_X_OFFSET = "clamp(0.75rem, 4vw, 3rem)";
+export const MODAL_Y_OFFSET = "clamp(0.75rem, 7.5dvh, 4.5rem)";
+const MODAL_MAX_HEIGHT = `calc(100dvh - 2 * ${MODAL_Y_OFFSET})`;
+
 const MODAL_DEFAULT_PROPS = {
   centered: true,
   closeOnClickOutside: false,
   transitionProps: { duration: 0 },
-  xOffset: "7.5vw",
-  yOffset: "7.5vh",
+  xOffset: MODAL_X_OFFSET,
+  yOffset: MODAL_Y_OFFSET,
 } as const;
 
 /**
@@ -45,8 +49,9 @@ export const APP_DARK_COLORS: MantineColorsTuple = [
  * Create a Mantine v9 theme baseline encoding shared desktop/web invariants:
  * reduced motion, high-contrast dark neutrals, UI/mono font variables,
  * natural-case badges, instant zero-duration menus and modals, non-dismissing
- * modal backdrop clicks, and a flex-column `85vh` modal frame with scrollable
- * body.
+ * modal backdrop clicks by default, and a dynamic-viewport (`dvh`) flex-column
+ * modal frame with scrollable body that stays clear of mobile address bars and
+ * soft keyboards.
  */
 export function createAppMantineTheme(
   overrides: MantineThemeOverride = {},
@@ -86,7 +91,7 @@ export function createAppMantineTheme(
           content: {
             display: "flex",
             flexDirection: "column",
-            maxHeight: "85vh",
+            maxHeight: MODAL_MAX_HEIGHT,
             overflow: "hidden",
             containerType: "inline-size",
           },

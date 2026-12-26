@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { installWebkitImeEscapeGuard } from "./ime.js";
+import { MODAL_X_OFFSET } from "./mantine-theme.js";
 
 interface OpenModalEntry {
   readonly id: symbol;
@@ -44,14 +45,16 @@ export interface AppModalProps {
   readonly headerBand?: ReactNode;
   /** Optional footer pinned below the scrolling body. */
   readonly footer?: ReactNode;
-  /** Maximum width in pixels (`min(85vw, widthCap)`). Default: 600. */
+  /** Maximum width in pixels (`min(calc(100vw - 2 * xOffset), widthCap)`). Default: 600. */
   readonly widthCap?: number;
   /** Omit visible header divider chrome. Default: false. */
   readonly borderless?: boolean;
   /** Keep title accessible to screen readers while hiding visible title chrome. Default: false. */
   readonly titleHidden?: boolean;
-  /** Disable close button and Escape while a critical action is in progress. Default: false. */
+  /** Disable close button, Escape, and backdrop dismissal while a critical action is in progress. Default: false. */
   readonly closeDisabled?: boolean;
+  /** Allow closing by clicking the backdrop outside the modal. Always disabled when `closeDisabled` is true. Default: false. */
+  readonly closeOnClickOutside?: boolean;
   /** Render the header close button. Default: true. */
   readonly showCloseButton?: boolean;
   /** Accessible label for the header close button. */
@@ -75,6 +78,7 @@ export function AppModal({
   borderless = false,
   titleHidden = false,
   closeDisabled = false,
+  closeOnClickOutside = false,
   showCloseButton = true,
   closeButtonLabel = "Close",
   describedById,
@@ -204,10 +208,10 @@ export function AppModal({
     <Modal.Root
       opened={opened}
       onClose={handleRequestClose}
-      closeOnClickOutside={false}
+      closeOnClickOutside={closeOnClickOutside && !closeDisabled}
       closeOnEscape={!closeDisabled}
       returnFocus
-      size={`min(85vw, ${widthCap}px)`}
+      size={`min(calc(100vw - 2 * ${MODAL_X_OFFSET}), ${widthCap}px)`}
       zIndex={effectiveZIndex}
       padding={0}
     >

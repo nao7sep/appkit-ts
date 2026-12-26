@@ -6,5 +6,10 @@ export * from "./ShortPath.js";
 export * from "./WholeNumberInput.js";
 export * from "./external-drop.js";
 export * from "./ime.js";
-export * from "./mantine-theme.js";
+export {
+  APP_DARK_COLORS,
+  createAppCssVariablesResolver,
+  createAppMantineTheme,
+  type CssVariablesOverrides,
+} from "./mantine-theme.js";
 export * from "./rich.js";

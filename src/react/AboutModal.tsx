@@ -1,4 +1,4 @@
-import { Button, Group, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, Stack, Text, Title, useDirection } from "@mantine/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorDetail } from "../core/credentials.js";
 import { AppModal } from "./AppModal.js";
@@ -12,6 +12,7 @@ export type AboutLinkTarget = "repo" | "profile";
 const EMAIL_COPIED_RESET_MS = 2000;
 
 function DefaultExternalLinkIcon() {
+  const { dir } = useDirection();
   return (
     <svg
       width="14"
@@ -23,6 +24,7 @@ function DefaultExternalLinkIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      style={dir === "rtl" ? { transform: "scaleX(-1)" } : undefined}
     >
       <path d="M15 3h6v6" />
       <path d="M10 14 21 3" />
@@ -112,7 +114,12 @@ export interface AboutModalProps {
   readonly copyIcon?: ReactNode;
   /** Optional custom trailing icon shown briefly after copying the email (defaults to an inline 14px check SVG). */
   readonly copiedIcon?: ReactNode;
-  readonly onOpenExternal: (url: string) => Promise<void> | void;
+  /**
+   * Optional desktop handler for opening external URLs (e.g. Electron `shell.openExternal`
+   * or Tauri opener). When omitted, external links render as standard browser anchors
+   * (`<a target="_blank" rel="noopener noreferrer">`).
+   */
+  readonly onOpenExternal?: (url: string) => Promise<void> | void;
   readonly labels: AboutModalLabels;
   readonly fallbackFocus?: () => HTMLElement | null;
 }
@@ -185,6 +192,7 @@ export function AboutModal({
   }, [resolvedEmail]);
 
   const handleOpenLink = async (key: LinkKey, url: string): Promise<void> => {
+    if (!onOpenExternal) return;
     const requestId = ++linkRequestRef.current[key];
     clearFailure(key);
     try {
@@ -265,23 +273,51 @@ export function AboutModal({
 
         <Stack gap="xs">
           <Group gap="xs">
-            <Button
-              variant="default"
-              size="sm"
-              rightSection={resolvedExternalIcon}
-              onClick={() => void handleOpenLink("repo", repoUrl)}
-            >
-              {labels.githubLabel ?? "GitHub"}
-            </Button>
-            {developerUrl ? (
+            {onOpenExternal ? (
               <Button
                 variant="default"
                 size="sm"
                 rightSection={resolvedExternalIcon}
-                onClick={() => void handleOpenLink("developer", developerUrl)}
+                onClick={() => void handleOpenLink("repo", repoUrl)}
               >
-                {labels.developerLabel ?? "X"}
+                {labels.githubLabel ?? "GitHub"}
               </Button>
+            ) : (
+              <Button
+                component="a"
+                href={repoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="default"
+                size="sm"
+                rightSection={resolvedExternalIcon}
+              >
+                {labels.githubLabel ?? "GitHub"}
+              </Button>
+            )}
+            {developerUrl ? (
+              onOpenExternal ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  rightSection={resolvedExternalIcon}
+                  onClick={() => void handleOpenLink("developer", developerUrl)}
+                >
+                  {labels.developerLabel ?? "X"}
+                </Button>
+              ) : (
+                <Button
+                  component="a"
+                  href={developerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="default"
+                  size="sm"
+                  rightSection={resolvedExternalIcon}
+                >
+                  {labels.developerLabel ?? "X"}
+                </Button>
+              )
             ) : null}
           </Group>
 

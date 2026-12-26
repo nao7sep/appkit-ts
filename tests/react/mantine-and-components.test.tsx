@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { DEFAULT_THEME, MantineProvider, defaultCssVariablesResolver } from "@mantine/core";
+import { DEFAULT_THEME, DirectionProvider, MantineProvider, defaultCssVariablesResolver } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTranslator, type Catalogues } from "../../src/i18n/index.js";
@@ -251,6 +251,7 @@ describe("react/ShortPath", () => {
 
     render(<ShortPath path="/a/b/c/file.txt" />);
     const el = screen.getByTitle("/a/b/c/file.txt");
+    expect(el.getAttribute("dir")).toBe("ltr");
     expect(el.textContent).toBe("/a/b/c/file.txt");
     const spans = el.querySelectorAll("span");
     expect(spans).toHaveLength(2);
@@ -278,9 +279,12 @@ describe("react/ShortPath", () => {
 });
 
 describe("react/WholeNumberInput", () => {
-  it("parses ASCII and NFKC full-width digits without mutating invalid drafts", () => {
+  it("parses ASCII and NFKC full-width digits using Unicode White_Space without mutating invalid drafts", () => {
     expect(parseWholeNumber(" 42 ", { min: 1, max: 100 })).toBe(42);
+    expect(parseWholeNumber("\u3000\u0085 42 \u00A0", { min: 1, max: 100 })).toBe(42);
     expect(parseWholeNumber("１２３", { min: 1, max: 200 })).toBe(123);
+    // U+FEFF (BOM) is not Unicode White_Space and is rejected.
+    expect(parseWholeNumber("\uFEFF42", { min: 1, max: 100 })).toBeNull();
     expect(parseWholeNumber("12.5", { min: 1, max: 100 })).toBeNull();
     expect(parseWholeNumber("0", { min: 1, max: 100 })).toBeNull();
     expect(parseWholeNumber("101", { min: 1, max: 100 })).toBeNull();
@@ -418,5 +422,35 @@ describe("react/AboutModal closeButtonLabel", () => {
     fireEvent.click(headerClose);
     fireEvent.click(footerClose);
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders native target=_blank anchors when onOpenExternal is omitted and flips the icon in RTL", () => {
+    render(
+      <DirectionProvider initialDirection="rtl">
+        <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="WebApp"
+            version="1.0.0"
+            description="Browser app."
+            repoUrl="https://github.com/example/webapp"
+            developerUrl="https://x.com/example"
+            labels={{ title: "About WebApp", closeLabel: "Close" }}
+          />
+        </MantineProvider>
+      </DirectionProvider>,
+    );
+
+    const repoLink = screen.getByRole("link", { name: "GitHub" }) as HTMLAnchorElement;
+    expect(repoLink.getAttribute("href")).toBe("https://github.com/example/webapp");
+    expect(repoLink.getAttribute("target")).toBe("_blank");
+    expect(repoLink.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(repoLink.querySelector("svg")?.style.transform).toBe("scaleX(-1)");
+
+    const devLink = screen.getByRole("link", { name: "X" }) as HTMLAnchorElement;
+    expect(devLink.getAttribute("href")).toBe("https://x.com/example");
+    expect(devLink.getAttribute("target")).toBe("_blank");
+    expect(devLink.getAttribute("rel")).toBe("noopener noreferrer");
   });
 });

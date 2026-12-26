@@ -1,5 +1,7 @@
 // Unicode White_Space property includes U+0085 (NEL) and excludes U+FEFF (BOM)
 // and ASCII control separators U+001C-U+001F, unlike JS `\s` / `.trim()`.
+// All 25 Unicode White_Space code points lie in the BMP (U+0009..U+3000), so
+// testing individual UTF-16 code units never splits surrogate pairs.
 const WHITESPACE = /\p{White_Space}/u;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -21,7 +23,9 @@ export interface TruncateResult {
 }
 
 function isLineBreakCodeUnit(ch: string): boolean {
-  return ch === "\r" || ch === "\n" || ch === "\u0085" || ch === "\u2028" || ch === "\u2029";
+  // Only CR LF, lone CR, and lone LF are line breaks (text-cleanup-conventions).
+  // Vertical tab, form feed, U+0085, U+2028, and U+2029 are whitespace only.
+  return ch === "\r" || ch === "\n";
 }
 
 /**
@@ -101,52 +105,65 @@ export function multiline(text: string, options: MultilineOptions = {}): string 
 }
 
 /**
- * Clean text to minified single-line form and truncate to at most `maxGraphemes`
- * Unicode grapheme clusters without leaving a dangling trailing space.
+ * Produce a one-line preview cut to at least `maxGraphemes` extended grapheme
+ * clusters (joining spaces included), collapsing every whitespace run to one
+ * ASCII space without leading or trailing space.
+ *
+ * A joining space is written only together with the following visible grapheme,
+ * so the result may hold `maxGraphemes + 1` graphemes. Stops as soon as a
+ * visible grapheme is seen past the budget without pre-allocating a cleaned
+ * copy of the whole input. Returns `{ text: "", truncated: false }` when
+ * `maxGraphemes <= 0`.
  */
 export function truncate(text: string, maxGraphemes: number): TruncateResult {
-  if (maxGraphemes <= 0) {
-    const cleaned = singleLine(text, { minify: true });
-    return { text: "", truncated: cleaned.length > 0 };
+  if (!(maxGraphemes > 0) || text.length === 0) {
+    return { text: "", truncated: false };
   }
-
-  const cleaned = singleLine(text, { minify: true });
-  if (cleaned.length === 0) return { text: "", truncated: false };
 
   let out = "";
   let count = 0;
-  let pendingSpace = "";
-  let truncated = false;
+  let pendingSpace = false;
+  let i = 0;
+  const n = text.length;
 
-  for (const { segment } of GRAPHEME_SEGMENTER.segment(cleaned)) {
-    if (segment === " ") {
-      if (out.length > 0) pendingSpace = " ";
-      continue;
+  while (i < n) {
+    let sawWhitespace = false;
+    while (i < n && WHITESPACE.test(text[i]!)) {
+      sawWhitespace = true;
+      i += 1;
+    }
+    if (i >= n) break;
+
+    if (sawWhitespace && count > 0) {
+      pendingSpace = true;
     }
 
-    const needed = pendingSpace.length > 0 ? 2 : 1;
-    if (count + needed > maxGraphemes) {
-      truncated = true;
-      break;
+    // Found at least one visible character past the stopping point.
+    if (count >= maxGraphemes) {
+      return { text: out, truncated: true };
     }
 
-    if (pendingSpace.length > 0) {
-      out += pendingSpace;
+    const chunkStart = i;
+    while (i < n && !WHITESPACE.test(text[i]!)) {
+      i += 1;
+    }
+
+    // Segmenting each non-whitespace chunk separately ensures a leading or
+    // interior space followed by a combining mark (e.g. " \u0301note") never
+    // glues the space onto the combining mark.
+    for (const { segment } of GRAPHEME_SEGMENTER.segment(text.slice(chunkStart, i))) {
+      if (count >= maxGraphemes) {
+        return { text: out, truncated: true };
+      }
+      if (pendingSpace) {
+        out += " ";
+        count += 1;
+        pendingSpace = false;
+      }
+      out += segment;
       count += 1;
-      pendingSpace = "";
     }
-
-    // Some prepended combining marks can form a grapheme cluster ending with a
-    // space; trim trailing space if this ends up as the final cluster.
-    out += segment;
-    count += 1;
   }
 
-  if (truncated) {
-    let end = out.length;
-    while (end > 0 && WHITESPACE.test(out[end - 1]!)) end -= 1;
-    out = out.slice(0, end);
-  }
-
-  return { text: out, truncated };
+  return { text: out, truncated: false };
 }

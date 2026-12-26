@@ -1,5 +1,6 @@
 import { TextInput, type TextInputProps } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
+import { singleLine } from "../core/text-cleanup.js";
 
 export interface WholeNumberRange {
   readonly min: number;
@@ -15,7 +16,7 @@ export function parseWholeNumber(
   text: string,
   range: WholeNumberRange,
 ): number | null {
-  const normalized = text.normalize("NFKC").trim();
+  const normalized = singleLine(text.normalize("NFKC"), { flattenLineBreaks: false });
   if (!/^[0-9]+$/.test(normalized)) return null;
   const value = Number(normalized);
   if (!Number.isSafeInteger(value)) return null;

@@ -85,7 +85,6 @@
   "dependencies": {},
   "peerDependencies": {
     "@mantine/core": ">=9.0.0",
-    "@mantine/hooks": ">=9.0.0",
     "electron": ">=40.0.0",
     "i18next": ">=25.0.0",
     "react": ">=19.0.0",
@@ -94,9 +93,6 @@
   },
   "peerDependenciesMeta": {
     "@mantine/core": {
-      "optional": true
-    },
-    "@mantine/hooks": {
       "optional": true
     },
     "electron": {
@@ -117,7 +113,6 @@
   },
   "devDependencies": {
     "@mantine/core": "^9.9.1",
-    "@mantine/hooks": "^9.9.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.0",

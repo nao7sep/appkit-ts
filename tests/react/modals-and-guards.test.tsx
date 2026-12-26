@@ -252,6 +252,34 @@ describe("react/AppModal", () => {
     );
     expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBe("decision-desc");
   });
+
+  it("uses dvh modal height/offsets and allows optional closeOnClickOutside unless closeDisabled", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={onClose} title="Outside" closeOnClickOutside>
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.style.maxHeight).toContain("100dvh");
+    const overlay = document.querySelector(".mantine-Modal-overlay");
+    expect(overlay).toBeTruthy();
+    fireEvent.click(overlay!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MantineProvider theme={theme}>
+        <AppModal opened onClose={onClose} title="Outside" closeOnClickOutside closeDisabled>
+          <p>Body</p>
+        </AppModal>
+      </MantineProvider>,
+    );
+    fireEvent.click(document.querySelector(".mantine-Modal-overlay")!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("react/AboutModal", () => {

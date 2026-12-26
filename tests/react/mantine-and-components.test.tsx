@@ -452,5 +452,30 @@ describe("react/AboutModal closeButtonLabel", () => {
     expect(devLink.getAttribute("href")).toBe("https://x.com/example");
     expect(devLink.getAttribute("target")).toBe("_blank");
     expect(devLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+    // Also flips when only <html dir="rtl"> is set without Mantine DirectionProvider.
+    cleanup();
+    const prevDir = document.documentElement.dir;
+    document.documentElement.dir = "rtl";
+    try {
+      render(
+        <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver}>
+          <AboutModal
+            opened
+            onClose={() => {}}
+            appName="WebApp"
+            version="1.0.0"
+            description="Browser app."
+            repoUrl="https://github.com/example/webapp"
+            labels={{ title: "About WebApp", closeLabel: "Close" }}
+          />
+        </MantineProvider>,
+      );
+      expect(screen.getByRole("link", { name: "GitHub" }).querySelector("svg")?.style.transform).toBe(
+        "scaleX(-1)",
+      );
+    } finally {
+      document.documentElement.dir = prevDir;
+    }
   });
 });

@@ -13,6 +13,9 @@ const EMAIL_COPIED_RESET_MS = 2000;
 
 function DefaultExternalLinkIcon() {
   const { dir } = useDirection();
+  const isRtl =
+    dir === "rtl" ||
+    (typeof document !== "undefined" && document.documentElement.dir === "rtl");
   return (
     <svg
       width="14"
@@ -24,7 +27,7 @@ function DefaultExternalLinkIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      style={dir === "rtl" ? { transform: "scaleX(-1)" } : undefined}
+      style={isRtl ? { transform: "scaleX(-1)" } : undefined}
     >
       <path d="M15 3h6v6" />
       <path d="M10 14 21 3" />
@@ -243,6 +246,30 @@ export function AboutModal({
   const resolvedCopyIcon = copyIcon ?? <DefaultCopyIcon />;
   const resolvedCopiedIcon = copiedIcon ?? <DefaultCheckIcon />;
 
+  const renderExternalLink = (key: LinkKey, url: string, label: string) =>
+    onOpenExternal ? (
+      <Button
+        variant="default"
+        size="sm"
+        rightSection={resolvedExternalIcon}
+        onClick={() => void handleOpenLink(key, url)}
+      >
+        {label}
+      </Button>
+    ) : (
+      <Button
+        component="a"
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        variant="default"
+        size="sm"
+        rightSection={resolvedExternalIcon}
+      >
+        {label}
+      </Button>
+    );
+
   return (
     <AppModal
       opened={opened}
@@ -273,52 +300,10 @@ export function AboutModal({
 
         <Stack gap="xs">
           <Group gap="xs">
-            {onOpenExternal ? (
-              <Button
-                variant="default"
-                size="sm"
-                rightSection={resolvedExternalIcon}
-                onClick={() => void handleOpenLink("repo", repoUrl)}
-              >
-                {labels.githubLabel ?? "GitHub"}
-              </Button>
-            ) : (
-              <Button
-                component="a"
-                href={repoUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="default"
-                size="sm"
-                rightSection={resolvedExternalIcon}
-              >
-                {labels.githubLabel ?? "GitHub"}
-              </Button>
-            )}
-            {developerUrl ? (
-              onOpenExternal ? (
-                <Button
-                  variant="default"
-                  size="sm"
-                  rightSection={resolvedExternalIcon}
-                  onClick={() => void handleOpenLink("developer", developerUrl)}
-                >
-                  {labels.developerLabel ?? "X"}
-                </Button>
-              ) : (
-                <Button
-                  component="a"
-                  href={developerUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  variant="default"
-                  size="sm"
-                  rightSection={resolvedExternalIcon}
-                >
-                  {labels.developerLabel ?? "X"}
-                </Button>
-              )
-            ) : null}
+            {renderExternalLink("repo", repoUrl, labels.githubLabel ?? "GitHub")}
+            {developerUrl
+              ? renderExternalLink("developer", developerUrl, labels.developerLabel ?? "X")
+              : null}
           </Group>
 
           {resolvedEmail ? (

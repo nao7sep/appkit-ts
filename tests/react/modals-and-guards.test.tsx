@@ -253,32 +253,37 @@ describe("react/AppModal", () => {
     expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBe("decision-desc");
   });
 
-  it("uses dvh modal height/offsets and allows optional closeOnClickOutside unless closeDisabled", () => {
+  it("emits valid CSS --modal-size with 85dvh desktop bounds, ignores backdrop clicks, and supports fullScreen", () => {
     const onClose = vi.fn();
     const { rerender } = render(
       <MantineProvider theme={theme}>
-        <AppModal opened onClose={onClose} title="Outside" closeOnClickOutside>
+        <AppModal opened onClose={onClose} title="Sized" widthCap={600}>
           <p>Body</p>
         </AppModal>
       </MantineProvider>,
     );
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog.style.maxHeight).toContain("100dvh");
+    expect(dialog.style.maxHeight).toBe("85dvh");
+    const modalRoot = dialog.closest(".mantine-Modal-root") as HTMLElement | null;
+    expect(modalRoot).toBeTruthy();
+    // Regression guard: Mantine's rem() must never corrupt --modal-size into invalid length * length CSS.
+    expect(modalRoot!.style.getPropertyValue("--modal-size")).toBe("min(85vw, 600px)");
+
     const overlay = document.querySelector(".mantine-Modal-overlay");
     expect(overlay).toBeTruthy();
     fireEvent.click(overlay!);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
 
     rerender(
       <MantineProvider theme={theme}>
-        <AppModal opened onClose={onClose} title="Outside" closeOnClickOutside closeDisabled>
+        <AppModal opened onClose={onClose} title="Sized" fullScreen>
           <p>Body</p>
         </AppModal>
       </MantineProvider>,
     );
-    fireEvent.click(document.querySelector(".mantine-Modal-overlay")!);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog").style.maxHeight).toBe("100dvh");
+    expect(screen.getByRole("dialog").style.height).toBe("100dvh");
   });
 });
 

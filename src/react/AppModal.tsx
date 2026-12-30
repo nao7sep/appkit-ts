@@ -113,9 +113,9 @@ export function AppModal({
   if (opened && !wasOpenRef.current) {
     wasOpenRef.current = true;
     stackZIndexRef.current = 200 + nextStackOffset++;
-    const active = document.activeElement;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
     openerRef.current =
-      active instanceof HTMLElement && active !== document.body ? active : null;
+      active && active instanceof HTMLElement && active !== document.body ? active : null;
   } else if (!opened && wasOpenRef.current) {
     wasOpenRef.current = false;
   }

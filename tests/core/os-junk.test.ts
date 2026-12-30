@@ -3,7 +3,6 @@ import {
   OS_JUNK_RULES,
   appleDoubleSiblingName,
   isOsJunkName,
-  isOsTrashOrSnapshotDir,
   matchOsJunk,
   type OsJunkOrigin,
   type OsJunkTier,
@@ -123,7 +122,6 @@ describe("core/os-junk", () => {
       expect(rule?.tier satisfies OsJunkTier | undefined).toBe("regenerable");
       expect(rule?.displayPattern).toBe(displayPattern);
       expect(isOsJunkName(name, isDir)).toBe(true);
-      expect(isOsTrashOrSnapshotDir(name)).toBe(false);
 
       // NFC and NFD forms agree.
       const nfcRule = matchOsJunk(name.normalize("NFC"), isDir);
@@ -139,7 +137,6 @@ describe("core/os-junk", () => {
       expect(rule?.tier).toBe("trash-or-snapshot");
       expect(rule?.displayPattern).toBe(displayPattern);
       expect(isOsJunkName(name, true)).toBe(true);
-      expect(isOsTrashOrSnapshotDir(name)).toBe(true);
 
       // Files sharing a trash/snapshot directory name must not match.
       expect(matchOsJunk(name, false)).toBeNull();
@@ -205,7 +202,6 @@ describe("core/os-junk", () => {
     for (const [name, isDir] of nonJunk) {
       expect(matchOsJunk(name, isDir), `expected ${name} (isDir=${isDir}) not to match`).toBeNull();
       expect(isOsJunkName(name, isDir)).toBe(false);
-      expect(isOsTrashOrSnapshotDir(name)).toBe(false);
     }
   });
 

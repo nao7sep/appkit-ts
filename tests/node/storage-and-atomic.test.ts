@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,7 +10,6 @@ import {
   isTempFileFor,
   resolvePathFromHome,
   resolveStorageRoot,
-  sweepTempFiles,
   tempPathFor,
   writeFileAtomic,
   writeFileAtomicSync,
@@ -58,17 +57,17 @@ describe("node/storage-root", () => {
   it("resolves default ~/.<app> and <APP>_DATA_DIR overrides", () => {
     expect(
       resolveStorageRoot({
-        appName: "mumbler",
+        appName: "demo",
         homeDirectory: "/home/alice",
         env: {},
       }),
-    ).toBe("/home/alice/.mumbler");
+    ).toBe("/home/alice/.demo");
 
     expect(
       resolveStorageRoot({
-        appName: "mumbler",
+        appName: "demo",
         homeDirectory: "/home/alice",
-        env: { MUMBLER_DATA_DIR: "~/alt-data" },
+        env: { DEMO_DATA_DIR: "~/alt-data" },
       }),
     ).toBe("/home/alice/alt-data");
   });
@@ -155,8 +154,8 @@ describe("node/atomic-file", () => {
     expect(await readFile(target, "utf8")).toBe("from-worker");
   });
 
-  it("preserves original extensions in tempPathFor, validates with isTempFileFor, and sweeps stranded temps", async () => {
-    const dir = await makeTempDir();
+  it("preserves original extensions in tempPathFor and validates with isTempFileFor", () => {
+    const dir = join(tmpdir(), "appkit-temp-names");
     const jpgTemp = tempPathFor(join(dir, "photo.jpg"));
     const jsonTemp = tempPathFor(join(dir, "photo.json"));
     const bareTemp = tempPathFor(join(dir, "README"));
@@ -171,24 +170,5 @@ describe("node/atomic-file", () => {
     expect(isTempFileFor("photo.jpg.tmp", "photo.jpg")).toBe(false);
     expect(isTempFileFor("photo.jpg.UPPERCASE1234567.tmp", "photo.jpg")).toBe(false);
     expect(isTempFileFor("photo.jpg.short.tmp", "photo.jpg")).toBe(false);
-
-    const configTemp = tempPathFor(join(dir, "config.json"));
-    const stateTemp = tempPathFor(join(dir, "state.json"));
-    const keepUserTmp = join(dir, "notes.tmp");
-    const keepOtherTemp = tempPathFor(join(dir, "other.json"));
-
-    await writeFile(configTemp, "leftover");
-    await writeFile(stateTemp, "leftover");
-    await writeFile(keepUserTmp, "keep");
-    await writeFile(keepOtherTemp, "keep");
-
-    const result = await sweepTempFiles(dir, ["config.json", "state.json"]);
-    expect(result.failed).toEqual([]);
-    expect(result.removed.map((p) => basename(p)).sort()).toEqual(
-      [basename(configTemp), basename(stateTemp)].sort(),
-    );
-    expect((await readdir(dir)).sort()).toEqual([basename(keepUserTmp), basename(keepOtherTemp)].sort());
-
-    expect(await sweepTempFiles(join(dir, "missing"))).toEqual({ removed: [], failed: [] });
   });
 });

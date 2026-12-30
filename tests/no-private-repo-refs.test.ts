@@ -26,6 +26,10 @@ const FORBIDDEN_PATTERNS: ReadonlyArray<{ readonly label: string; readonly patte
     pattern: /\b20\d{6}-\d{6}-utc-[a-z]{2,}[a-z0-9-]*\b/i,
   },
   {
+    label: "private convention/workflow slug",
+    pattern: /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:conventions|workflow)\b/i,
+  },
+  {
     label: "local macOS/Linux user home path",
     pattern: new RegExp(
       `[/\\\\](?:Users|home)[/\\\\](?!(?:${GENERIC_TEST_USERNAMES})(?![A-Za-z0-9._-]))([A-Za-z0-9._-]+)`,

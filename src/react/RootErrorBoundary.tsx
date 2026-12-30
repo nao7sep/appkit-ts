@@ -96,7 +96,7 @@ export class RootErrorBoundary extends Component<
           backgroundColor: "var(--mantine-color-body, #ffffff)",
           color: "var(--mantine-color-text, #1a1a1a)",
           fontFamily:
-            'var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif)',
+            'var(--font-ui, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
         }}
       >
         <div

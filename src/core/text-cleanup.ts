@@ -23,7 +23,7 @@ export interface TruncateResult {
 }
 
 function isLineBreakCodeUnit(ch: string): boolean {
-  // Only CR LF, lone CR, and lone LF are line breaks (text-cleanup-conventions).
+  // Only CR LF, lone CR, and lone LF are line breaks.
   // Vertical tab, form feed, U+0085, U+2028, and U+2029 are whitespace only.
   return ch === "\r" || ch === "\n";
 }

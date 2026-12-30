@@ -150,6 +150,7 @@ export function AboutModal({
   const [failures, setFailures] = useState<Partial<Record<FailureKey, string>>>({});
   const [emailCopied, setEmailCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequestRef = useRef(0);
   const linkRequestRef = useRef<Record<LinkKey, number>>({ repo: 0, developer: 0 });
 
   const resolvedEmail = email?.trim() || null;
@@ -178,18 +179,21 @@ export function AboutModal({
   useEffect(() => {
     if (!opened) {
       clearCopyTimer();
+      copyRequestRef.current += 1;
       invalidateLinkRequests();
       setEmailCopied(false);
       setFailures({});
     }
     return () => {
       clearCopyTimer();
+      copyRequestRef.current += 1;
       invalidateLinkRequests();
     };
   }, [opened]);
 
   useEffect(() => {
     clearCopyTimer();
+    copyRequestRef.current += 1;
     setEmailCopied(false);
     clearFailure("copy");
   }, [resolvedEmail]);
@@ -210,6 +214,7 @@ export function AboutModal({
   };
 
   const handleCopyEmail = async (value: string): Promise<void> => {
+    const requestId = ++copyRequestRef.current;
     clearFailure("copy");
     try {
       if (onCopyEmail) {
@@ -220,6 +225,7 @@ export function AboutModal({
         }
         await navigator.clipboard.writeText(value);
       }
+      if (copyRequestRef.current !== requestId) return;
       clearCopyTimer();
       setEmailCopied(true);
       copyTimerRef.current = setTimeout(() => {
@@ -227,6 +233,7 @@ export function AboutModal({
         setEmailCopied(false);
       }, EMAIL_COPIED_RESET_MS);
     } catch (error: unknown) {
+      if (copyRequestRef.current !== requestId) return;
       clearCopyTimer();
       setEmailCopied(false);
       const detail = errorDetail(error);

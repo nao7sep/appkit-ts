@@ -79,7 +79,7 @@ describe("node/api-keys store", () => {
 
     const store = createApiKeyStore({
       filePath,
-      owner: "mumbler",
+      owner: "demo",
       env,
       onPermissionWarning: onWarning,
     });
@@ -100,7 +100,7 @@ describe("node/api-keys store", () => {
     });
 
     const rawSaved = JSON.parse(await readFile(filePath, "utf8"));
-    expect(rawSaved.format).toBe("mumbler/api-keys@1");
+    expect(rawSaved.format).toBe("demo/api-keys@1");
     expect(rawSaved.keys.google.startsWith("obf:")).toBe(true);
 
     // Preserve unknown top-level fields on write and tighten loose permissions
@@ -127,7 +127,7 @@ describe("node/api-keys store", () => {
 
     // Malformed JSON does NOT leak raw secret bytes in error reason
     await writeFile(filePath, '{"keys": {"google": "super-secret-leak-999"', "utf8");
-    const bad = await readApiKeysFile(filePath, { owner: "mumbler" });
+    const bad = await readApiKeysFile(filePath, { owner: "demo" });
     expect(bad.status).toBe("invalid");
     if (bad.status === "invalid") {
       expect(bad.reason).not.toContain("super-secret-leak-999");
@@ -137,7 +137,7 @@ describe("node/api-keys store", () => {
     // Newer format version refuses overwrite
     await writeFile(
       filePath,
-      JSON.stringify({ format: "mumbler/api-keys@9", keys: {} }),
+      JSON.stringify({ format: "demo/api-keys@9", keys: {} }),
       "utf8",
     );
     expect((await store.checkFile()).status).toBe("newer");

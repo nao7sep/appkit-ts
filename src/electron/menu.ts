@@ -100,7 +100,7 @@ export function buildApplicationMenuTemplate(
     if (onSettings) {
       appSubmenu.push({
         id: "app-settings",
-        label: labels.settings ?? "Settings…",
+        label: labels.settings ?? "Settings",
         accelerator: "Command+,",
         enabled: !modalOpen,
         click: onSettings,

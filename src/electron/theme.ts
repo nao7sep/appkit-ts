@@ -10,7 +10,7 @@ export const DARK_WINDOW_BACKGROUND = "#161618" as const;
 const WINDOWS_APPS_USE_LIGHT_THEME_RE =
   /AppsUseLightTheme\s+REG_DWORD\s+0x0+\b/i;
 
-export function normalizeThemePreference(value: unknown): ThemePreference {
+function normalizeThemePreference(value: unknown): ThemePreference {
   if (value === "light" || value === "dark" || value === "system") {
     return value;
   }

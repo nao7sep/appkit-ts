@@ -101,7 +101,6 @@ import {
   followOsThemeChanges,
   isAllowedExternalUrl,
   messageDialogOwner,
-  normalizeThemePreference,
   openExternalUrl,
   openLogsFolder,
   revealWindow,
@@ -270,6 +269,14 @@ describe("electron/menu", () => {
     expect(appSub.find((i) => i.id === "app-settings")?.enabled).toBe(false);
     expect(appSub.find((i) => i.id === "app-settings")?.accelerator).toBe("Command+,");
 
+    const macDefault = buildApplicationMenuTemplate({
+      platform: "darwin",
+      labels: { appName: "Demo" },
+      onSettings,
+    });
+    const defaultAppSub = macDefault[0]?.submenu as Array<{ id?: string; label?: string }>;
+    expect(defaultAppSub.find((i) => i.id === "app-settings")?.label).toBe("Settings");
+
     const win = buildApplicationMenuTemplate({
       platform: "win32",
       labels: { appName: "Demo", about: "About Demo", settings: "Settings…" },
@@ -305,8 +312,6 @@ describe("electron/menu", () => {
 
 describe("electron/theme", () => {
   it("normalizes preferences, syncs window backgrounds, and follows OS updates", () => {
-    expect(normalizeThemePreference("dark")).toBe("dark");
-    expect(normalizeThemePreference("bogus")).toBe("system");
     expect(windowBackground(false)).toBe(LIGHT_WINDOW_BACKGROUND);
     expect(windowBackground(true)).toBe(DARK_WINDOW_BACKGROUND);
 
@@ -317,6 +322,9 @@ describe("electron/theme", () => {
     applyThemePreference("dark");
     expect(mockNativeTheme.themeSource).toBe("dark");
     expect(win.setBackgroundColor).toHaveBeenCalledWith(DARK_WINDOW_BACKGROUND);
+
+    applyThemePreference("bogus" as never);
+    expect(mockNativeTheme.themeSource).toBe("system");
 
     const onChanged = vi.fn();
     const unsub = followOsThemeChanges(onChanged);

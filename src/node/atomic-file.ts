@@ -16,12 +16,10 @@ import {
   chmod,
   mkdir,
   open,
-  readdir,
   readFile,
   rename,
   rm,
   stat,
-  unlink,
   type FileHandle,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -101,62 +99,6 @@ export function isTempFileFor(fileName: string, targetFileName?: string): boolea
     return prefix.toLowerCase() === targetFileName.toLowerCase();
   }
   return prefix.length > 0;
-}
-
-export interface TempSweepFailure {
-  readonly file: string;
-  readonly error: unknown;
-}
-
-export interface TempSweepResult {
-  readonly removed: readonly string[];
-  readonly failed: readonly TempSweepFailure[];
-}
-
-/**
- * Best-effort startup sweep removing stranded sibling `.tmp` files in `directory`
- * created by `writeFileAtomic` / `tempPathFor`. When `targetFileNames` is provided,
- * only temp files belonging to those target filenames are removed.
- */
-export async function sweepTempFiles(
-  directory: string,
-  targetFileNames?: readonly string[],
-): Promise<TempSweepResult> {
-  const removed: string[] = [];
-  const failed: TempSweepFailure[] = [];
-
-  if (targetFileNames !== undefined && targetFileNames.length === 0) {
-    return { removed, failed };
-  }
-
-  let names: string[];
-  try {
-    names = await readdir(directory);
-  } catch (error: unknown) {
-    if (isErrnoWithCode(error, "ENOENT")) return { removed, failed };
-    failed.push({ file: directory, error });
-    return { removed, failed };
-  }
-
-  for (const name of names) {
-    const matches =
-      targetFileNames === undefined
-        ? isTempFileFor(name)
-        : targetFileNames.some((target) => isTempFileFor(name, target));
-    if (!matches) continue;
-
-    const fullPath = join(directory, name);
-    try {
-      await unlink(fullPath);
-      removed.push(fullPath);
-    } catch (error: unknown) {
-      if (!isErrnoWithCode(error, "ENOENT")) {
-        failed.push({ file: fullPath, error });
-      }
-    }
-  }
-
-  return { removed, failed };
 }
 
 function isTransientWindowsRenameError(error: unknown, platform = process.platform): boolean {

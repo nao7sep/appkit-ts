@@ -28,7 +28,7 @@ const MODAL_DEFAULT_PROPS = {
  * ink (`#f5f5f7`) on a crisp near-black body (`#161618`) and clear control
  * surfaces (`#222226`) and borders (`#595966`).
  */
-export const APP_DARK_COLORS: MantineColorsTuple = [
+const APP_DARK_COLORS: MantineColorsTuple = [
   "#f5f5f7",
   "#d4d4dc",
   "#b8b8c2",

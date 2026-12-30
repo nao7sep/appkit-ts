@@ -48,16 +48,16 @@ const ALLOWED_AUTH_SCHEMES = new Set([
 ]);
 
 const SIGNED_QUERY_RE =
-  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|signature|sig|api_key|apikey|key|token|access_token|pot)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
+  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|signature|sig|api_key|apikey|key|token|access_token|refresh_token|id_token|pot)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
 const QUOTED_SECRET_KV_RE =
-  /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x[_-]?key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|(?:set-)?cookies?|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*\\?)(\2|(?=\r|\n|$))/gi;
+  /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x[_-]?key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|(?:set-)?cookies?|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*\\?)(\2|(?=\r|\n|$))/gi;
 const AUTH_HEADER_RE =
   /((?:proxy-)?authorization\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\r\n]+)/gi;
 const BEARER_OR_BASIC_RE = /\b(Bearer|Basic)\s+(?!\[REDACTED\])([A-Za-z0-9._~+/=-]{6,})/gi;
 const COOKIE_HEADER_RE =
   /((?:set-)?cookies?[ \t]*[:=][ \t]*)([^\s\r\n][^\r\n]*)/gi;
 const UNQUOTED_SECRET_KV_RE =
-  /(\b(?:x-api-key|x-goog-api-key|x[_-]?key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|signature|sig|token|secret)\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\s,;'"`}&]+)/gi;
+  /(\b(?:x-api-key|x-goog-api-key|x[_-]?key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|password|passwd|signature|sig|token|secret)\s*[:=]\s*)(?!\[REDACTED\]|["']|\\["'])([^\s,;'"`}&]+)/gi;
 const KNOWN_TOKEN_PREFIX_RE =
   /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g;
 

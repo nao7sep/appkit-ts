@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { MantineProvider } from "@mantine/core";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -24,12 +24,6 @@ afterEach(() => {
 });
 
 const theme = createAppMantineTheme();
-
-async function waitForFocusReturn(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  });
-}
 
 describe("react/AppModal", () => {
   it("closes only the topmost modal on Escape, ignores repeated Escape, and respects closeDisabled", () => {
@@ -158,11 +152,14 @@ describe("react/AppModal", () => {
     const trigger = screen.getByRole("button", { name: "Open dialog" });
     trigger.focus();
     fireEvent.click(trigger);
-    await waitForFocusReturn();
+    await waitFor(() => {
+      expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitForFocusReturn();
-    expect(document.activeElement).toBe(trigger);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger);
+    });
 
     // Controlled close (opened: true -> false) with a detached opener falls back to fallbackFocus.
     const fallback = document.createElement("button");
@@ -189,8 +186,9 @@ describe("react/AppModal", () => {
         </AppModal>
       </MantineProvider>,
     );
-    await waitForFocusReturn();
-    expect(document.activeElement).toBe(fallback);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(fallback);
+    });
 
     // Unmounting while open with a detached opener also falls back to fallbackFocus.
     const transient2 = document.createElement("button");
@@ -208,8 +206,9 @@ describe("react/AppModal", () => {
 
     transient2.remove();
     unmount();
-    await waitForFocusReturn();
-    expect(document.activeElement).toBe(fallback);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(fallback);
+    });
     fallback.remove();
   });
 
@@ -563,6 +562,63 @@ describe("react/AboutModal", () => {
       });
       expect(screen.getByRole("status").textContent).toBe("");
       expect(screen.getByRole("alert").textContent).toContain("Copy failed: Clipboard denied");
+
+      // Late-settling copy rejection or resolution after close/reopen is ignored.
+      const deferred = () => {
+        let resolve!: () => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<void>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+      const staleErr = deferred();
+      const staleOk = deferred();
+      const pendingCopy = vi
+        .fn<() => Promise<void>>()
+        .mockReturnValueOnce(staleErr.promise)
+        .mockReturnValueOnce(staleOk.promise);
+      const renderCopyModal = (opened: boolean) => (
+        <MantineProvider theme={theme}>
+          <AboutModal
+            opened={opened}
+            onClose={() => {}}
+            appName="DemoApp"
+            version="1.0.0"
+            description="Summary."
+            repoUrl="https://github.com/example/demo"
+            email="contact@example.com"
+            onCopyEmail={pendingCopy}
+            onOpenExternal={() => {}}
+            labels={{
+              title: "About DemoApp",
+              closeLabel: "Close",
+              copyError: (detail) => `Copy failed: ${detail}`,
+            }}
+          />
+        </MantineProvider>
+      );
+      rerender(renderCopyModal(false));
+      rerender(renderCopyModal(true));
+      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
+      rerender(renderCopyModal(false));
+      rerender(renderCopyModal(true));
+      staleErr.reject(new Error("late copy error"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("");
+
+      fireEvent.click(screen.getByRole("button", { name: "contact@example.com" }));
+      rerender(renderCopyModal(false));
+      rerender(renderCopyModal(true));
+      staleOk.resolve();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("status").textContent).toBe("");
     } finally {
       if (origClipboard) {
         Object.defineProperty(navigator, "clipboard", origClipboard);

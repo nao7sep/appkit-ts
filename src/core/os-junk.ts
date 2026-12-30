@@ -302,10 +302,3 @@ export function isOsJunkName(
 ): boolean {
   return matchOsJunk(name, isDir, options) !== null;
 }
-
-/**
- * Return whether `name` matches a canonical OS or NAS trash/snapshot directory.
- */
-export function isOsTrashOrSnapshotDir(name: string): boolean {
-  return matchOsJunk(name, true)?.tier === "trash-or-snapshot";
-}

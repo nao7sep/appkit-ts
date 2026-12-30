@@ -115,6 +115,17 @@ describe("core/credentials", () => {
     expect(maskCredentials("https://media.example/v?itag=140&pot=secret_po_token")).toBe(
       `https://media.example/v?itag=140&pot=${REDACTED}`,
     );
+    expect(
+      maskCredentials(
+        "https://auth.example/cb?id_token=jwt_id_123&refresh_token=ref_456&ok=1",
+      ),
+    ).toBe(`https://auth.example/cb?id_token=${REDACTED}&refresh_token=${REDACTED}&ok=1`);
+    expect(
+      maskCredentials('{"id_token":"jwt_id_123","id-token":"jwt_id_456","idToken":"jwt_id_789"}'),
+    ).toBe(`{"id_token":"${REDACTED}","id-token":"${REDACTED}","idToken":"${REDACTED}"}`);
+    expect(maskCredentials("id_token=jwt_id_123 id-token=jwt_id_456 idtoken=jwt_id_789")).toBe(
+      `id_token=${REDACTED} id-token=${REDACTED} idtoken=${REDACTED}`,
+    );
   });
 
   it("recursively sanitizes objects, headers, Maps, Sets, BigInt, binary views, and cycles", () => {

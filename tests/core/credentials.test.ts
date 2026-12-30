@@ -93,6 +93,12 @@ describe("core/credentials", () => {
     expect(maskCredentials('{"cookies": "sid=abc", "x-key": "flux_secret_99"}')).toBe(
       `{"cookies": "${REDACTED}", "x-key": "${REDACTED}"}`,
     );
+    expect(maskCredentials('{"cookies":"session=sentinel')).toBe(
+      `{"cookies":"${REDACTED}`,
+    );
+    expect(maskCredentials('{"authorization":"raw-unclosed\nnext')).toBe(
+      `{"authorization":"${REDACTED}\nnext`,
+    );
     expect(maskCredentials("x-key: flux_secret_99 x_key=flux_secret_88")).toBe(
       `x-key: ${REDACTED} x_key=${REDACTED}`,
     );

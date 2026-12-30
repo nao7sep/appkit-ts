@@ -19,7 +19,7 @@ export interface WebAdminDb {
     params?: readonly SqlParam[],
   ): Promise<T[]>;
   execute(sql: string, params?: readonly SqlParam[]): Promise<SqlExecuteResult>;
-  batch(statements: readonly SqlStatement[]): Promise<void>;
+  batch(statements: readonly SqlStatement[]): Promise<SqlExecuteResult[]>;
 }
 
 export interface AdminUserRecord {

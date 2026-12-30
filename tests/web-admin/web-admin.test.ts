@@ -59,12 +59,15 @@ function createSqliteTestDb(): { db: WebAdminDb; raw: DatabaseSync } {
       return { changes: Number(info.changes) };
     },
     async batch(statements: readonly SqlStatement[]) {
+      const results: { changes: number }[] = [];
       raw.exec("BEGIN IMMEDIATE;");
       try {
         for (const stmt of statements) {
-          raw.prepare(stmt.sql).run(...(stmt.params ?? []));
+          const info = raw.prepare(stmt.sql).run(...(stmt.params ?? []));
+          results.push({ changes: Number(info.changes) });
         }
         raw.exec("COMMIT;");
+        return results;
       } catch (error) {
         raw.exec("ROLLBACK;");
         throw error;
@@ -113,6 +116,8 @@ describe("web-admin crypto and TOTP", () => {
     expect(decryptVersioned(ct, key2, "admin_users:totp_secret_enc:u1", [key1])).toBe("top-secret-totp");
     // Wrong AAD fails authentication tag check.
     expect(() => decryptVersioned(ct, key1, "admin_users:totp_secret_enc:u2")).toThrow();
+    // Relabeling version prefix fails GCM AAD verification.
+    expect(() => decryptVersioned(ct.replace(/^v1:/, "v2:"), key1, "admin_users:totp_secret_enc:u1")).toThrow();
   });
 
   it("matches RFC 6238 SHA1 test vector and blocks step replay", () => {
@@ -342,6 +347,26 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
       code: "admin_token_not_allowed_on_auth_route",
     });
 
+    // Percent-encoded and dot-segment auth paths also refuse ADMIN_API_TOKEN.
+    for (const url of [
+      "https://mail.example.com/admin/v1/%61uth/totp/setup",
+      "https://mail.example.com/admin/v1/clients/../auth/login",
+    ]) {
+      expect(
+        await authenticateAdminRequest(
+          new Request(url, {
+            method: "POST",
+            headers: { authorization: "Bearer secret-admin-token" },
+          }),
+          { db, cookieName, adminApiToken: "secret-admin-token", now: t1 + 1000 },
+        ),
+      ).toEqual({
+        ok: false,
+        status: 403,
+        code: "admin_token_not_allowed_on_auth_route",
+      });
+    }
+
     // Sliding idle renewal caps at hardExpiresAt.
     const halfIdleLater = t1 + 5 * 60 * 60 * 1000;
     const slid = await validateAdminSessionToken(db, upgraded.token, { now: halfIdleLater });
@@ -410,16 +435,148 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
     expect(stored.key_hash).not.toBe(k1.key);
     expect(stored.key_hash).toHaveLength(64);
 
-    // Both overlapping keys verify; wrong prefix fails fast.
+    // Both overlapping keys verify; wrong prefix and sub-prefix fail fast.
     expect((await verifyClientApiKey(db, k1.key, { expectedPrefix: "ms_" }))?.clientId).toBe("chachat-prod");
     expect((await verifyClientApiKey(db, k2.key, { expectedPrefix: "ms_" }))?.id).toBe(k2.record.id);
     expect(await verifyClientApiKey(db, k1.key, { expectedPrefix: "ts_" })).toBeNull();
+    const kSub = await createClientApiKey(db, {
+      clientId: "chachat-prod",
+      label: "Subprefix",
+      prefix: "ms_test_",
+    });
+    expect(await verifyClientApiKey(db, kSub.key, { expectedPrefix: "ms_" })).toBeNull();
+    expect((await verifyClientApiKey(db, kSub.key, { expectedPrefix: "ms_test_" }))?.id).toBe(kSub.record.id);
 
     // Revoking k1 leaves k2 active.
     expect(await revokeClientApiKey(db, k1.record.id)).toBe(true);
     expect(await revokeClientApiKey(db, k1.record.id)).toBe(false);
     expect(await verifyClientApiKey(db, k1.key)).toBeNull();
     expect((await verifyClientApiKey(db, k2.key))?.id).toBe(k2.record.id);
-    expect(await listClientApiKeys(db, "chachat-prod")).toHaveLength(2);
+    expect(await listClientApiKeys(db, "chachat-prod")).toHaveLength(3);
+  });
+
+  it("blocks concurrent rate-limit bypass, in-flight login vs reset, and TOTP race vs enrollment/logout", async () => {
+    const { db, raw } = createSqliteTestDb();
+    const key1 = parseMasterKey("11".repeat(32));
+    const key2 = parseMasterKey("22".repeat(32));
+    const baseMs = Date.parse("2026-12-30T14:00:00.000Z");
+
+    const user = await createAdminUser(db, {
+      email: "race@example.com",
+      displayName: "Race",
+      password: "old-password-123",
+      now: baseMs,
+    });
+
+    // 1. Concurrent login attempts cannot exceed maxAttempts.
+    const burst = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        loginAdminWithPassword(db, {
+          email: "race@example.com",
+          password: "wrong-password",
+          ip: "198.51.100.7",
+          rateLimit: { maxAttempts: 2, windowMs: 60_000 },
+          now: baseMs,
+        }),
+      ),
+    );
+    expect(burst.filter((r) => !r.ok && r.code === "invalid_credentials")).toHaveLength(2);
+    expect(burst.filter((r) => !r.ok && r.code === "rate_limited")).toHaveLength(3);
+
+    // 2. Interleaved password reset during an in-flight login prevents session creation.
+    const t2 = baseMs + 70_000;
+    let triggerReset = true;
+    const resetRacingDb: WebAdminDb = {
+      async query<T extends Record<string, unknown>>(sql: string, params?: readonly SqlParam[]): Promise<T[]> {
+        const res = await db.query<T>(sql, params);
+        if (triggerReset && sql.includes("FROM admin_users WHERE email = ?")) {
+          triggerReset = false;
+          await resetAdminPassword(db, {
+            userId: user.id,
+            newPassword: "brand-new-password-456",
+            now: t2 + 10,
+          });
+        }
+        return res;
+      },
+      execute: (sql, params) => db.execute(sql, params),
+      batch: (stmts) => db.batch(stmts),
+    };
+    const staleLogin = await loginAdminWithPassword(resetRacingDb, {
+      email: "race@example.com",
+      password: "old-password-123",
+      now: t2,
+    });
+    expect(staleLogin).toEqual({ ok: false, status: 401, code: "invalid_credentials" });
+    const sessionCountAfterRace = raw.prepare("SELECT COUNT(*) AS c FROM admin_sessions").get() as { c: number };
+    expect(sessionCountAfterRace.c).toBe(0);
+
+    // 3. Interleaved re-enrollment during TOTP verification cannot enable the replacement secret.
+    const login = await loginAdminWithPassword(db, {
+      email: "race@example.com",
+      password: "brand-new-password-456",
+      now: t2 + 1000,
+    });
+    expect(login.ok).toBe(true);
+    if (!login.ok) return;
+
+    const enrolledA = await beginTotpEnrollment(db, {
+      userId: user.id,
+      issuer: "TextSwitch",
+      encryptionKey: key1,
+      sessionId: login.session.id,
+      now: t2 + 1000,
+    });
+    expect(enrolledA.ok).toBe(true);
+    if (!enrolledA.ok) return;
+
+    const stepA = Math.floor((t2 + 1000) / 1000 / 30);
+    const codeA = computeTotpAtStep(enrolledA.secret, stepA);
+    let enrolledBSecret = "";
+    let triggerReenroll = true;
+    const totpRacingDb: WebAdminDb = {
+      async query<T extends Record<string, unknown>>(sql: string, params?: readonly SqlParam[]): Promise<T[]> {
+        const res = await db.query<T>(sql, params);
+        if (triggerReenroll && sql.includes("FROM admin_users WHERE id = ?")) {
+          triggerReenroll = false;
+          const b = await beginTotpEnrollment(db, {
+            userId: user.id,
+            issuer: "TextSwitch",
+            encryptionKey: key1,
+            sessionId: login.session.id,
+            now: t2 + 1100,
+          });
+          if (b.ok) enrolledBSecret = b.secret;
+        }
+        return res;
+      },
+      execute: (sql, params) => db.execute(sql, params),
+      batch: (stmts) => db.batch(stmts),
+    };
+    const staleVerify = await verifyTotpAndUpgradeSession(totpRacingDb, {
+      sessionId: login.session.id,
+      userId: user.id,
+      code: codeA,
+      encryptionKey: key1,
+      now: t2 + 1000,
+    });
+    expect(staleVerify).toEqual({ ok: false, status: 401, code: "invalid_totp_code" });
+    const rowAfterStale = raw.prepare("SELECT totp_enabled FROM admin_users WHERE id = ?").get(user.id) as { totp_enabled: number };
+    expect(rowAfterStale.totp_enabled).toBe(0);
+
+    // 4. Valid verification with rotated primary key2 (previous key1) succeeds and re-encrypts under key2.
+    const codeB = computeTotpAtStep(enrolledBSecret, stepA);
+    const upgraded = await verifyTotpAndUpgradeSession(db, {
+      sessionId: login.session.id,
+      userId: user.id,
+      code: codeB,
+      encryptionKey: key2,
+      previousEncryptionKeys: [key1],
+      now: t2 + 1200,
+    });
+    expect(upgraded.ok).toBe(true);
+    const rotatedRow = raw.prepare("SELECT totp_secret_enc FROM admin_users WHERE id = ?").get(user.id) as { totp_secret_enc: string };
+    // Must now decrypt with key2 alone (no previousKeys).
+    expect(decryptVersioned(rotatedRow.totp_secret_enc, key2, `admin_users:totp_secret_enc:${user.id}`)).toBe(enrolledBSecret);
   });
 });

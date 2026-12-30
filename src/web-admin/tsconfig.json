@@ -7,8 +7,5 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  "include": ["./**/*.ts"],
-  "references": [
-    { "path": "../core" }
-  ]
+  "include": ["./**/*.ts"]
 }

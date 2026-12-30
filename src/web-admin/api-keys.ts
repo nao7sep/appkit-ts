@@ -1,7 +1,10 @@
-import { constantTimeEqual, randomId, randomToken, sha256Hex } from "./crypto.js";
+import { randomId, randomToken, sha256Hex, toIsoUtc } from "./crypto.js";
 import type { ApiKeyRecord, CreatedApiKey, WebAdminDb } from "./types.js";
 
 const KEY_PREFIX_RE = /^[a-z][a-z0-9_-]{0,15}$/;
+const API_KEY_SECRET_BYTES = 32;
+// 32 random bytes encoded as unpadded base64url is always 43 characters.
+const API_KEY_SECRET_CHARS = 43;
 
 interface ApiKeyRow extends Record<string, unknown> {
   id: string;
@@ -54,16 +57,13 @@ export async function createClientApiKey(
     throw new RangeError(`Invalid API key prefix: '${prefix}'.`);
   }
 
-  const secret = randomToken(32);
+  const secret = randomToken(API_KEY_SECRET_BYTES);
   const fullKey = `${prefix}${secret}`;
   const keyPrefix = `${prefix}${secret.slice(0, 6)}`;
   const keyLast4 = secret.slice(-4);
   const keyHash = sha256Hex(fullKey);
   const id = randomId();
-  const createdAt =
-    input.now === undefined
-      ? new Date().toISOString()
-      : (input.now instanceof Date ? input.now : new Date(input.now)).toISOString();
+  const createdAt = toIsoUtc(input.now);
 
   await db.execute(
     `INSERT INTO api_keys
@@ -99,8 +99,13 @@ export async function verifyClientApiKey(
   if (typeof rawKey !== "string" || rawKey.length === 0 || /\s/.test(rawKey)) {
     return null;
   }
-  if (options.expectedPrefix !== undefined && !rawKey.startsWith(options.expectedPrefix)) {
-    return null;
+  if (options.expectedPrefix !== undefined) {
+    if (
+      rawKey.length <= API_KEY_SECRET_CHARS ||
+      rawKey.slice(0, rawKey.length - API_KEY_SECRET_CHARS) !== options.expectedPrefix
+    ) {
+      return null;
+    }
   }
   const keyHash = sha256Hex(rawKey);
   const rows = await db.query<ApiKeyRow>(
@@ -108,10 +113,7 @@ export async function verifyClientApiKey(
     [keyHash],
   );
   const row = rows[0];
-  if (!row || !constantTimeEqual(row.key_hash, keyHash)) {
-    return null;
-  }
-  return mapApiKeyRow(row);
+  return row ? mapApiKeyRow(row) : null;
 }
 
 /** List API key metadata (never hashes), optionally filtered to one `clientId`. */
@@ -137,10 +139,7 @@ export async function revokeClientApiKey(
   keyId: string,
   options: { readonly now?: Date | number } = {},
 ): Promise<boolean> {
-  const revokedAt =
-    options.now === undefined
-      ? new Date().toISOString()
-      : (options.now instanceof Date ? options.now : new Date(options.now)).toISOString();
+  const revokedAt = toIsoUtc(options.now);
   const res = await db.execute(
     "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
     [revokedAt, keyId],

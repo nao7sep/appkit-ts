@@ -167,6 +167,29 @@ export type AuthenticateAdminResult =
         | "totp_required";
     };
 
+function decodeNormalizedPathname(rawPathname: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return null;
+  }
+  const segments: string[] = [];
+  for (const part of decoded.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  return `/${segments.join("/")}`;
+}
+
+function isAdminAuthPathname(normalizedPath: string): boolean {
+  return normalizedPath === "/admin/v1/auth" || normalizedPath.startsWith("/admin/v1/auth/");
+}
+
 export interface AuthenticateAdminOptions {
   readonly db: WebAdminDb;
   readonly cookieName?: string;
@@ -175,8 +198,14 @@ export interface AuthenticateAdminOptions {
   /** Explicit allowlist of origins permitted for cookie-authenticated mutations. */
   readonly allowedOrigins?: readonly string[];
   /**
-   * Whether the target route is under `/admin/v1/auth/*` (where `ADMIN_API_TOKEN`
-   * is refused). Defaults to checking `new URL(request.url).pathname.startsWith("/admin/v1/auth/")`.
+   * Explicit route policy for whether `ADMIN_API_TOKEN` is allowed on this route.
+   * When omitted, `/admin/v1/auth` and `/admin/v1/auth/*` (after percent-decoding
+   * and path-segment normalization) are always refused.
+   */
+  readonly allowApiToken?: boolean;
+  /**
+   * Explicit override marking an auth route (where `ADMIN_API_TOKEN` is refused).
+   * Combined fail-closed with `allowApiToken` and normalized pathname matching.
    */
   readonly isAuthRoute?: boolean;
   /** Whether a `pre_auth = 1` session is permitted (TOTP setup/verify, logout, `/me`). */
@@ -208,9 +237,15 @@ export async function authenticateAdminRequest(
   }
 
   if (hasAuthorization) {
-    const pathname = new URL(request.url).pathname;
-    const isAuthRoute = options.isAuthRoute ?? pathname.startsWith("/admin/v1/auth/");
-    if (isAuthRoute) {
+    const normalizedPath = decodeNormalizedPathname(new URL(request.url).pathname);
+    if (normalizedPath === null) {
+      return { ok: false, status: 400, code: "ambiguous_auth" };
+    }
+    const authRouteBlocked =
+      options.isAuthRoute === true ||
+      options.allowApiToken === false ||
+      isAdminAuthPathname(normalizedPath);
+    if (authRouteBlocked) {
       return {
         ok: false,
         status: 403,

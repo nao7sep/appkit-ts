@@ -19,13 +19,21 @@ export const SCRYPT_PARAMS = Object.freeze({
   maxmem: 32 * 1024 * 1024,
 });
 
-const MAX_VERIFY_SCRYPT_N = 65536;
-const MAX_VERIFY_SCRYPT_R = 16;
-const MAX_VERIFY_SCRYPT_P = 4;
+const MAX_VERIFY_SCRYPT_N = 16384;
+const MAX_VERIFY_SCRYPT_R = 8;
+const MAX_VERIFY_SCRYPT_P = 2;
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_TAG_BYTES = 16;
 const MASTER_KEY_BYTES = 32;
 const VERSIONED_PREFIX_RE = /^(v[1-9]\d*):([A-Za-z0-9_-]+)$/;
+
+export function toIsoUtc(now: Date | number | undefined): string {
+  const date = now === undefined ? new Date() : now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(date.getTime())) {
+    throw new RangeError("Invalid timestamp.");
+  }
+  return date.toISOString();
+}
 
 export function sha256Bytes(input: string | Uint8Array): Buffer {
   return createHash("sha256").update(input).digest();
@@ -43,14 +51,7 @@ export function constantTimeEqual(
   a: string | Uint8Array,
   b: string | Uint8Array,
 ): boolean {
-  const digestA = sha256Bytes(a);
-  const digestB = sha256Bytes(b);
-  if (!timingSafeEqual(digestA, digestB)) {
-    return false;
-  }
-  const bufA = typeof a === "string" ? Buffer.from(a, "utf8") : Buffer.from(a);
-  const bufB = typeof b === "string" ? Buffer.from(b, "utf8") : Buffer.from(b);
-  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+  return timingSafeEqual(sha256Bytes(a), sha256Bytes(b));
 }
 
 /** Generate an opaque 16-byte (128-bit) lowercase hex identifier. */
@@ -131,24 +132,20 @@ export async function verifyPassword(
     return false;
   }
 
-  let salt: Buffer;
-  let expected: Buffer;
-  try {
-    salt = Buffer.from(parts[4]!, "base64url");
-    expected = Buffer.from(parts[5]!, "base64url");
-  } catch {
+  if (!/^[A-Za-z0-9_-]+$/.test(parts[4]!) || !/^[A-Za-z0-9_-]+$/.test(parts[5]!)) {
     return false;
   }
+  const salt = Buffer.from(parts[4]!, "base64url");
+  const expected = Buffer.from(parts[5]!, "base64url");
   if (salt.length < 8 || expected.length < 16 || expected.length > 64) {
     return false;
   }
 
-  const maxmem = Math.max(SCRYPT_PARAMS.maxmem, 256 * N * r);
   const actual = await scryptAsync(password, salt, expected.length, {
     N,
     r,
     p,
-    maxmem,
+    maxmem: SCRYPT_PARAMS.maxmem,
   });
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
@@ -198,7 +195,7 @@ export function encryptVersioned(
   }
   const iv = randomBytes(AES_GCM_IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(Buffer.from(aad, "utf8"));
+  cipher.setAAD(Buffer.from(`${version}\0${aad}`, "utf8"));
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   const payload = Buffer.concat([iv, encrypted, tag]).toString("base64url");
@@ -208,28 +205,35 @@ export function encryptVersioned(
 function decryptPayloadWithKey(
   packed: Buffer,
   key: Uint8Array,
-  aad: string,
+  boundAad: string,
 ): string {
   assertMasterKey(key);
   const iv = packed.subarray(0, AES_GCM_IV_BYTES);
   const tag = packed.subarray(packed.length - AES_GCM_TAG_BYTES);
   const ciphertext = packed.subarray(AES_GCM_IV_BYTES, packed.length - AES_GCM_TAG_BYTES);
   const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAAD(Buffer.from(aad, "utf8"));
+  decipher.setAAD(Buffer.from(boundAad, "utf8"));
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
 
+export interface DecryptedVersionedResult {
+  readonly plaintext: string;
+  readonly version: string;
+  readonly usedPreviousKey: boolean;
+}
+
 /**
- * Decrypt a versioned AES-256-GCM ciphertext (`v<n>:<base64url>`), trying the
- * primary key first and optional previous keys for zero-downtime key rotation.
+ * Decrypt a versioned AES-256-GCM ciphertext (`v<n>:<base64url>`) with its
+ * version prefix bound into the GCM AAD, trying the primary key first and
+ * optional previous keys for zero-downtime key rotation.
  */
-export function decryptVersioned(
+export function decryptVersionedDetailed(
   ciphertext: string,
   key: Uint8Array,
   aad: string,
   previousKeys: readonly Uint8Array[] = [],
-): string {
+): DecryptedVersionedResult {
   if (aad.length === 0) {
     throw new RangeError("AAD must be a non-empty string.");
   }
@@ -237,19 +241,34 @@ export function decryptVersioned(
   if (!match) {
     throw new Error("Malformed versioned ciphertext.");
   }
+  const version = match[1]!;
   const packed = Buffer.from(match[2]!, "base64url");
   if (packed.length < AES_GCM_IV_BYTES + AES_GCM_TAG_BYTES) {
     throw new Error("Truncated versioned ciphertext.");
   }
 
+  const boundAad = `${version}\0${aad}`;
   const keys = [key, ...previousKeys];
   let lastError: unknown;
-  for (const candidate of keys) {
+  for (let i = 0; i < keys.length; i++) {
     try {
-      return decryptPayloadWithKey(packed, candidate, aad);
+      return {
+        plaintext: decryptPayloadWithKey(packed, keys[i]!, boundAad),
+        version,
+        usedPreviousKey: i > 0,
+      };
     } catch (error) {
       lastError = error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Failed to decrypt ciphertext.");
+}
+
+export function decryptVersioned(
+  ciphertext: string,
+  key: Uint8Array,
+  aad: string,
+  previousKeys: readonly Uint8Array[] = [],
+): string {
+  return decryptVersionedDetailed(ciphertext, key, aad, previousKeys).plaintext;
 }

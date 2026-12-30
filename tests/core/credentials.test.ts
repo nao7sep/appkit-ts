@@ -96,6 +96,9 @@ describe("core/credentials", () => {
     expect(maskCredentials('{"cookies":"session=sentinel')).toBe(
       `{"cookies":"${REDACTED}`,
     );
+    expect(maskCredentials('{"cookies":"session=sentinel\\')).toBe(
+      `{"cookies":"${REDACTED}`,
+    );
     expect(maskCredentials('{"authorization":"raw-unclosed\nnext')).toBe(
       `{"authorization":"${REDACTED}\nnext`,
     );

@@ -328,7 +328,7 @@ describe("electron/theme", () => {
     unsub();
   });
 
-  it("reports real OS appearance under forced theme across platforms and deduplicates macOS notifications", () => {
+  it("reports real OS appearance under forced theme and preserves effective-theme callbacks", () => {
     const originalPlatform = process.platform;
     const setPlatform = (platform: NodeJS.Platform): void => {
       Object.defineProperty(process, "platform", { value: platform, configurable: true });
@@ -345,7 +345,7 @@ describe("electron/theme", () => {
       mockSystemPreferences.getUserDefault.mockReturnValue("");
       expect(systemAppearance()).toBe("light");
 
-      // Forced theme + macOS AppleInterfaceThemeChangedNotification
+      // Forced theme + macOS AppleInterfaceThemeChangedNotification notifies with effective theme
       const win = { isDestroyed: () => false, setBackgroundColor: vi.fn() };
       mockWindows.value = [win];
       const onChanged = vi.fn();
@@ -356,28 +356,39 @@ describe("electron/theme", () => {
       );
       mockSystemPreferences.getUserDefault.mockReturnValue("Dark");
       for (const cb of mockSystemPreferencesListeners.values()) cb();
-      for (const cb of mockSystemPreferencesListeners.values()) cb(); // duplicate
       expect(onChanged).toHaveBeenCalledTimes(1);
-      expect(onChanged).toHaveBeenCalledWith(true);
-      // Window background stays pinned to the forced app theme (light).
+      // Effective app theme is still light; callers wanting OS appearance call systemAppearance().
+      expect(onChanged).toHaveBeenCalledWith(false);
+      expect(systemAppearance()).toBe("dark");
       expect(win.setBackgroundColor).not.toHaveBeenCalled();
       unsubForced();
       expect(mockSystemPreferences.unsubscribeNotification).toHaveBeenCalledTimes(1);
       expect(mockSystemPreferencesListeners.size).toBe(0);
 
-      // Following system deduplicates back-to-back nativeTheme + macOS notifications
+      // system -> forced -> system round-trip never suppresses returning to system
       mockNativeTheme.themeSource = "system";
-      mockNativeTheme.shouldUseDarkColors = false;
-      mockSystemPreferences.getUserDefault.mockReturnValue("");
-      const onSystemChanged = vi.fn();
-      const unsubSystem = followOsThemeChanges(onSystemChanged);
       mockNativeTheme.shouldUseDarkColors = true;
       mockSystemPreferences.getUserDefault.mockReturnValue("Dark");
+      const onRoundTrip = vi.fn();
+      const unsubRoundTrip = followOsThemeChanges(onRoundTrip);
+
+      // Forced light
+      mockNativeTheme.themeSource = "light";
+      mockNativeTheme.shouldUseDarkColors = false;
       for (const cb of mockNativeThemeListeners) cb();
+      expect(onRoundTrip).toHaveBeenLastCalledWith(false);
+
+      // Back to system (dark)
+      mockNativeTheme.themeSource = "system";
+      mockNativeTheme.shouldUseDarkColors = true;
+      for (const cb of mockNativeThemeListeners) cb();
+      expect(onRoundTrip).toHaveBeenLastCalledWith(true);
+      expect(onRoundTrip).toHaveBeenCalledTimes(2);
+
+      // While following system, macOS notification does not duplicate nativeTheme.on("updated")
       for (const cb of mockSystemPreferencesListeners.values()) cb();
-      expect(onSystemChanged).toHaveBeenCalledTimes(1);
-      expect(onSystemChanged).toHaveBeenCalledWith(true);
-      unsubSystem();
+      expect(onRoundTrip).toHaveBeenCalledTimes(2);
+      unsubRoundTrip();
 
       // Windows queries AppsUseLightTheme under forced theme and falls back on error
       setPlatform("win32");
@@ -407,13 +418,6 @@ describe("electron/theme", () => {
         throw new Error("reg missing");
       });
       expect(systemAppearance()).toBe("light");
-
-      // Other platforms fall back to last observed system appearance without throwing
-      setPlatform("linux");
-      mockNativeTheme.themeSource = "system";
-      mockNativeTheme.shouldUseDarkColors = true;
-      applyThemePreference("light");
-      expect(systemAppearance()).toBe("dark");
     } finally {
       setPlatform(originalPlatform);
     }

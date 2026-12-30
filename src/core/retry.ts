@@ -1,4 +1,5 @@
 const NON_NEGATIVE_SECONDS_RE = /^\d+(?:\.\d+)?$/;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /**
  * Minimal structural subset of `AbortSignal` so `appkit-ts/core` compiles
@@ -55,8 +56,9 @@ export function parseRetryAfterMs(
     return Number.isFinite(ms) ? ms : null;
   }
 
-  // V8's Date.parse accepts signed numbers like "-5" as calendar dates.
-  if (trimmed.startsWith("-") || trimmed.startsWith("+")) return null;
+  // HTTP-dates (RFC 9110 IMF-fixdate / RFC 850) end in "GMT"; requiring it
+  // rejects V8's lenient Date.parse quirks like "-5", "foo 5", or "1, 10".
+  if (!trimmed.endsWith("GMT")) return null;
 
   const targetMs = Date.parse(trimmed);
   if (!Number.isFinite(targetMs) || !Number.isFinite(nowMs)) return null;
@@ -90,7 +92,7 @@ export function abortableDelay(
     timer = timers.setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
-    }, ms);
+    }, Math.min(ms, MAX_TIMEOUT_MS));
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }

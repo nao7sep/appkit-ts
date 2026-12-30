@@ -238,6 +238,7 @@ export interface ApiKeyStatus {
   readonly reason?: string;
   readonly hasEnv: boolean;
   readonly hasStored: boolean;
+  readonly malformed: boolean;
   readonly storedMask: string | null;
 }
 
@@ -311,33 +312,40 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     return state;
   }
 
-  function extractStoredKey(
+  function inspectStoredKey(
     state: ApiKeysFileReadResult,
     keyId: string,
-  ): string | null {
-    if (state.status !== "ok") return null;
+  ): { readonly value: string | null; readonly malformed: boolean } {
+    if (state.status !== "ok") return { value: null, malformed: false };
     const keys = state.document.keys;
-    if (!isRecord(keys)) return null;
+    if (!isRecord(keys)) return { value: null, malformed: false };
+    let found = false;
     let raw: unknown;
     if (Object.hasOwn(keys, keyId)) {
+      found = true;
       raw = keys[keyId];
     } else {
       const lower = keyId.toLowerCase();
       for (const [k, v] of Object.entries(keys)) {
         if (k.toLowerCase() === lower) {
+          found = true;
           raw = v;
           break;
         }
       }
     }
-    if (typeof raw !== "string") return null;
+    if (!found) return { value: null, malformed: false };
+    if (typeof raw !== "string") {
+      onMalformedValue?.(keyId);
+      return { value: null, malformed: true };
+    }
     const decoded = deobfuscateSecret(raw);
     if (decoded === null) {
       onMalformedValue?.(keyId);
-      return null;
+      return { value: null, malformed: true };
     }
     const trimmed = decoded.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return { value: trimmed.length > 0 ? trimmed : null, malformed: false };
   }
 
   function removeCaseVariants(keys: Record<string, string>, normalizedId: string): void {
@@ -405,14 +413,14 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       const normalizedId = normalizeKeyId(keyId);
       return enqueue(async () => {
         const state = await inspectFile();
-        return extractStoredKey(state, normalizedId) !== null;
+        return inspectStoredKey(state, normalizedId).value !== null;
       });
     },
     peek(keyId) {
       const normalizedId = normalizeKeyId(keyId);
       return enqueue(async () => {
         const state = await inspectFile();
-        return extractStoredKey(state, normalizedId);
+        return inspectStoredKey(state, normalizedId).value;
       });
     },
     status(keyId) {
@@ -420,39 +428,15 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       const hasEnv = readEnvValue(normalizedId) !== null;
       return enqueue(async () => {
         const state = await inspectFile();
-        if (state.status === "ok") {
-          const stored = extractStoredKey(state, normalizedId);
-          return {
-            fileState: "ok",
-            version: state.version,
-            hasEnv,
-            hasStored: stored !== null,
-            storedMask: stored !== null ? maskApiKeyPreview(stored) : null,
-          };
-        }
-        if (state.status === "newer") {
-          return {
-            fileState: "newer",
-            version: state.version,
-            hasEnv,
-            hasStored: false,
-            storedMask: null,
-          };
-        }
-        if (state.status === "invalid" || state.status === "unreadable") {
-          return {
-            fileState: state.status,
-            reason: state.reason,
-            hasEnv,
-            hasStored: false,
-            storedMask: null,
-          };
-        }
+        const stored = inspectStoredKey(state, normalizedId);
         return {
-          fileState: "missing",
+          fileState: state.status,
+          ...("version" in state ? { version: state.version } : {}),
+          ...("reason" in state ? { reason: state.reason } : {}),
           hasEnv,
-          hasStored: false,
-          storedMask: null,
+          hasStored: stored.value !== null,
+          malformed: stored.malformed,
+          storedMask: stored.value !== null ? maskApiKeyPreview(stored.value) : null,
         };
       });
     },
@@ -464,7 +448,7 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       }
       return enqueue(async () => {
         const state = await inspectFile();
-        const stored = extractStoredKey(state, normalizedId);
+        const stored = inspectStoredKey(state, normalizedId).value;
         return stored !== null ? { value: stored, source: "file" } : null;
       });
     },

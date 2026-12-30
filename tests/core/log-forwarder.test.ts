@@ -13,18 +13,20 @@ describe("core/log-forwarder", () => {
       send: (entry) => {
         sent.push(entry);
       },
+      secrets: () => ["opaque-custom-secret-9999"],
       now: () => fixedTime,
     });
 
-    const err = new Error("request failed token=super-secret-value-1234", {
+    const err = new Error("request failed token=super-secret-value-1234 opaque-custom-secret-9999", {
       cause: new Error("root cause sk-ant-secret123456"),
     });
-    logger.warn("auth check sk-ant-abc123456789", {
+    logger.warn("auth check sk-ant-abc123456789 opaque-custom-secret-9999", {
       event: "auth.check",
       time: "override-blocked",
       level: "error",
       message: "override-blocked",
       apiKey: "plain-secret-key",
+      pattern: /Bearer super-secret-regex-token/,
       retryCount: 2,
       error: err,
     });
@@ -37,12 +39,14 @@ describe("core/log-forwarder", () => {
     expect(entry.event).toBe("auth.check");
     expect(entry.message).toContain(REDACTED);
     expect(entry.message).not.toContain("sk-ant-abc123456789");
-    expect(entry.data).toEqual({
-      apiKey: REDACTED,
-      retryCount: 2,
-    });
+    expect(entry.message).not.toContain("opaque-custom-secret-9999");
+    expect(entry.data?.apiKey).toBe(REDACTED);
+    expect(entry.data?.retryCount).toBe(2);
+    expect(String(entry.data?.pattern)).toContain(REDACTED);
+    expect(String(entry.data?.pattern)).not.toContain("super-secret-regex-token");
     expect(entry.error?.name).toBe("Error");
     expect(String(entry.error?.message)).not.toContain("super-secret-value-1234");
+    expect(String(entry.error?.message)).not.toContain("opaque-custom-secret-9999");
     expect((entry.error?.cause as Record<string, unknown>)?.message).toContain(REDACTED);
   });
 
@@ -61,8 +65,8 @@ describe("core/log-forwarder", () => {
     allowDebug = true;
     logger.debug("kept");
 
-    const hostile: Record<string, unknown> = { event: "boom.event" };
-    Object.defineProperty(hostile, "bad", {
+    const hostile: Record<string, unknown> = {};
+    Object.defineProperty(hostile, "event", {
       enumerable: true,
       get() {
         throw new Error("getter exploded sk-ant-1234567890");
@@ -76,7 +80,7 @@ describe("core/log-forwarder", () => {
       "Log event could not be serialized",
     ]);
     expect(sent[1]?.level).toBe("warn");
-    expect(sent[1]?.event).toBe("log.serialize_failed");
+    expect(sent[1]?.event).toBe("log.serialization_failed");
     expect(String(sent[1]?.error?.message)).toContain(REDACTED);
   });
 

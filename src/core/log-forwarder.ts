@@ -1,6 +1,4 @@
-import {
-  isRecord,
-} from "./store-format.js";
+import { isRecord } from "./store-format.js";
 import {
   maskCredentials,
   sanitizeSecrets,
@@ -34,6 +32,8 @@ export interface ForwardedLoggerOptions {
   readonly label?: string;
   /** Optional debug gate; defaults to `true`. */
   readonly debugEnabled?: () => boolean;
+  /** Optional supplier of known secrets to redact alongside pattern masking. */
+  readonly secrets?: () => readonly string[];
   /** Optional clock override for deterministic tests. */
   readonly now?: () => Date;
   /** Optional console sink used when forwarding fails (defaults to `globalThis.console`). */
@@ -58,15 +58,15 @@ function defaultConsole(): LogConsoleLike | undefined {
   return (globalThis as { console?: LogConsoleLike }).console;
 }
 
-function normalizeErrorField(error: unknown): LogFields {
-  const serialized =
-    error instanceof Error
-      ? serializeError(error)
-      : isRecord(error)
-        ? error
-        : serializeError(error);
-  const sanitized = sanitizeSecrets(serialized);
-  return isRecord(sanitized) ? sanitized : { message: String(sanitized) };
+function readExtraSecrets(
+  supplier: (() => readonly string[]) | undefined,
+): readonly string[] {
+  if (!supplier) return [];
+  try {
+    return supplier();
+  } catch {
+    return [];
+  }
 }
 
 function buildEntry(
@@ -74,20 +74,17 @@ function buildEntry(
   message: string,
   fields: LogFields | undefined,
   time: string,
+  extraSecrets: readonly string[],
 ): ForwardedLogEntry {
-  const rawEvent =
-    fields && typeof fields.event === "string" ? fields.event.trim() : "";
-  const event = rawEvent.length > 0 ? rawEvent : undefined;
-
   try {
-    const safeMessage = maskCredentials(message);
-    const safeEvent = event ? maskCredentials(event) : undefined;
+    const safeMessage = maskCredentials(message, extraSecrets);
+    let safeEvent: string | undefined;
     let data: LogFields | undefined;
     let error: LogFields | undefined;
 
     if (fields) {
       const {
-        event: _event,
+        event: rawEvent,
         time: _time,
         level: _level,
         message: _message,
@@ -95,18 +92,25 @@ function buildEntry(
         ...rest
       } = fields;
 
+      if (typeof rawEvent === "string") {
+        const trimmed = rawEvent.trim();
+        if (trimmed.length > 0) {
+          safeEvent = maskCredentials(trimmed, extraSecrets);
+        }
+      }
       if (rawError !== undefined) {
-        error = normalizeErrorField(rawError);
+        const sanitized = sanitizeSecrets(serializeError(rawError), extraSecrets);
+        error = isRecord(sanitized) ? sanitized : { message: String(sanitized) };
       }
       if (Object.keys(rest).length > 0) {
-        const sanitized = sanitizeSecrets(rest);
+        const sanitized = sanitizeSecrets(rest, extraSecrets);
         if (isRecord(sanitized) && Object.keys(sanitized).length > 0) {
           data = sanitized;
         }
       }
     }
 
-    const entry: ForwardedLogEntry = {
+    return {
       time,
       level,
       ...(safeEvent ? { event: safeEvent } : {}),
@@ -114,8 +118,6 @@ function buildEntry(
       ...(data ? { data } : {}),
       ...(error ? { error } : {}),
     };
-    JSON.stringify(entry);
-    return entry;
   } catch (serializationError: unknown) {
     const rawReason =
       serializationError instanceof Error
@@ -124,13 +126,12 @@ function buildEntry(
     return {
       time,
       level: "warn",
-      event: "log.serialize_failed",
+      event: "log.serialization_failed",
       message: "Log event could not be serialized",
       data: {
-        ...(event ? { failedEvent: maskCredentials(event) } : {}),
-        failedMessage: maskCredentials(message),
+        failedMessage: maskCredentials(message, extraSecrets),
       },
-      error: { message: maskCredentials(rawReason) },
+      error: { message: maskCredentials(rawReason, extraSecrets) },
     };
   }
 }
@@ -140,11 +141,12 @@ function writeFallbackConsole(
   label: string | undefined,
   entry: ForwardedLogEntry,
   forwardError: unknown,
+  extraSecrets: readonly string[],
 ): void {
   if (!sink) return;
   try {
     const prefix = label ? `${label}:log:${entry.level}` : `log:${entry.level}`;
-    const maskedError = sanitizeSecrets(serializeError(forwardError));
+    const maskedError = sanitizeSecrets(serializeError(forwardError), extraSecrets);
     const fn =
       entry.level === "error"
         ? sink.error
@@ -179,51 +181,42 @@ export function createForwardedLogger(
     send,
     label,
     debugEnabled = () => true,
+    secrets,
     now = () => new Date(),
     fallbackConsole,
   } = options;
 
-  const pending: ForwardedLogEntry[] = [];
-  let forwarding: Promise<void> | null = null;
-
-  function startForwarding(): void {
-    if (forwarding !== null) return;
-    forwarding = Promise.resolve()
-      .then(async () => {
-        while (pending.length > 0) {
-          const entry = pending.shift()!;
-          try {
-            await send(entry);
-          } catch (forwardError: unknown) {
-            writeFallbackConsole(
-              fallbackConsole ?? defaultConsole(),
-              label,
-              entry,
-              forwardError,
-            );
-          }
-        }
-      })
-      .finally(() => {
-        forwarding = null;
-        if (pending.length > 0) {
-          startForwarding();
-        }
-      });
-  }
+  let tail: Promise<void> = Promise.resolve();
 
   function emit(level: LogLevel, message: string, fields?: LogFields): void {
     if (level === "debug" && !debugEnabled()) return;
-    const entry = buildEntry(level, message, fields, now().toISOString());
-    pending.push(entry);
-    startForwarding();
+    const extraSecrets = readExtraSecrets(secrets);
+    const entry = buildEntry(
+      level,
+      message,
+      fields,
+      now().toISOString(),
+      extraSecrets,
+    );
+    tail = tail.then(async () => {
+      try {
+        await send(entry);
+      } catch (forwardError: unknown) {
+        writeFallbackConsole(
+          fallbackConsole ?? defaultConsole(),
+          label,
+          entry,
+          forwardError,
+          readExtraSecrets(secrets),
+        );
+      }
+    });
   }
 
   async function flush(timeoutMs?: number): Promise<boolean> {
-    const active = forwarding;
-    if (active === null) return true;
+    const snapshot = tail;
     if (timeoutMs === undefined) {
-      await active;
+      await snapshot;
       return true;
     }
 
@@ -231,7 +224,7 @@ export function createForwardedLogger(
     let timer: unknown;
     try {
       return await Promise.race([
-        active.then(() => true),
+        snapshot.then(() => true),
         new Promise<false>((resolve) => {
           timer = timers.setTimeout(() => resolve(false), Math.max(0, timeoutMs));
         }),

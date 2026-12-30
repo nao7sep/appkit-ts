@@ -5,10 +5,11 @@ import {
   sanitizeSecrets,
   serializeError,
 } from "../core/credentials.js";
+import type { LogLevel } from "../core/log-forwarder.js";
 import { utcStamp } from "../core/time.js";
 import { claimUniqueSessionFile, tightenHandlePermissions } from "./internal.js";
 
-export type LogLevel = "debug" | "info" | "warn" | "error";
+export type { LogLevel };
 
 export interface AppLogger {
   debug(event: string, message: string, data?: Record<string, unknown>, error?: unknown): Promise<void>;

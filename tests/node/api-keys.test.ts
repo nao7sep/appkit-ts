@@ -273,10 +273,11 @@ describe("node/api-keys store", () => {
       fileState: "missing",
       hasEnv: true,
       hasStored: false,
+      malformed: false,
       storedMask: null,
     });
 
-    // Valid stored key + malformed obf: value
+    // Valid stored key + malformed obf: value + non-string value
     await writeFile(
       filePath,
       JSON.stringify({
@@ -284,6 +285,7 @@ describe("node/api-keys store", () => {
         keys: {
           openai: obfuscateSecret("sk-proj-stored-9876"),
           anthropic: "obf:not-valid!!!",
+          gemini: 12345,
         },
       }),
       "utf8",
@@ -296,6 +298,7 @@ describe("node/api-keys store", () => {
       version: 1,
       hasEnv: true,
       hasStored: true,
+      malformed: false,
       storedMask: maskApiKeyPreview("sk-proj-stored-9876"),
     });
     expect(openCallCount.value).toBe(1);
@@ -309,6 +312,15 @@ describe("node/api-keys store", () => {
       version: 1,
       hasEnv: false,
       hasStored: false,
+      malformed: true,
+      storedMask: null,
+    });
+    expect(await store.status("gemini")).toEqual({
+      fileState: "ok",
+      version: 1,
+      hasEnv: false,
+      hasStored: false,
+      malformed: true,
       storedMask: null,
     });
     expect(malformedCalls).toEqual([
@@ -316,6 +328,7 @@ describe("node/api-keys store", () => {
       "anthropic",
       "anthropic",
       "anthropic",
+      "gemini",
     ]);
 
     // Newer format file
@@ -329,6 +342,7 @@ describe("node/api-keys store", () => {
       version: 3,
       hasEnv: true,
       hasStored: false,
+      malformed: false,
       storedMask: null,
     });
 
@@ -340,6 +354,7 @@ describe("node/api-keys store", () => {
     expect(invalidStatus.reason).not.toContain("secret-leak");
     expect(invalidStatus.hasEnv).toBe(false);
     expect(invalidStatus.hasStored).toBe(false);
+    expect(invalidStatus.malformed).toBe(false);
     expect(invalidStatus.storedMask).toBeNull();
   });
 });

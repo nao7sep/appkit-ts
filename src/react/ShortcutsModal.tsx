@@ -76,14 +76,14 @@ export function ShortcutsModal({
         ) : null}
 
         <SimpleGrid
-          minColWidth="280px"
+          minColWidth="min(280px, 100%)"
           autoFlow="auto-fit"
           spacing="xl"
           verticalSpacing="lg"
           style={{ alignItems: "start" }}
         >
           {groups.map((group, groupIndex) => (
-            <Stack key={group.title ?? groupIndex} gap="xs" component="section">
+            <Stack key={groupIndex} gap="xs" component="section">
               {group.title || group.note ? (
                 <Stack gap={2}>
                   {group.title ? (
@@ -120,7 +120,9 @@ export function ShortcutsModal({
                       size="xs"
                       style={{
                         flexShrink: 0,
-                        whiteSpace: "nowrap",
+                        maxWidth: "100%",
+                        whiteSpace: "normal",
+                        overflowWrap: "anywhere",
                         paddingInline: "0.45rem",
                       }}
                     >

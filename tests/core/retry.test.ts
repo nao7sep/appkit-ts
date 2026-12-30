@@ -33,6 +33,9 @@ describe("core/retry parseRetryAfterMs", () => {
     expect(parseRetryAfterMs("1e400")).toBeNull();
     expect(parseRetryAfterMs("9".repeat(400))).toBeNull();
     expect(parseRetryAfterMs("not-a-header")).toBeNull();
+    expect(parseRetryAfterMs("foo 5")).toBeNull();
+    expect(parseRetryAfterMs("1, 10")).toBeNull();
+    expect(parseRetryAfterMs("Wed Oct 21 07:28:15 2026")).toBeNull();
     expect(parseRetryAfterMs("Wed, 21 Oct 2026 07:28:15 GMT", Number.NaN)).toBeNull();
   });
 });
@@ -90,5 +93,17 @@ describe("core/retry abortableDelay", () => {
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clamps delays above 32-bit timer range instead of firing in 1ms", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    const promise = abortableDelay(2_592_000_000, controller.signal);
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 2_147_483_647);
+
+    controller.abort(new Error("stop"));
+    await expect(promise).rejects.toThrow("stop");
   });
 });

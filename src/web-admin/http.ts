@@ -167,48 +167,24 @@ export type AuthenticateAdminResult =
         | "totp_required";
     };
 
-function decodeNormalizedPathname(rawPathname: string): string | null {
+function isAuthPathname(rawPathname: string): boolean | "malformed" {
   let decoded: string;
   try {
     decoded = decodeURIComponent(rawPathname);
   } catch {
-    return null;
+    return "malformed";
   }
   const segments: string[] = [];
   for (const part of decoded.split("/")) {
     if (part === "" || part === ".") continue;
-    if (part === "..") {
-      segments.pop();
-    } else {
-      segments.push(part);
-    }
+    if (part === "..") segments.pop();
+    else segments.push(part);
   }
-  return `/${segments.join("/")}`;
-}
-
-function isAdminAuthPathname(pathname: string): boolean {
-  const lower = pathname.toLowerCase();
-  return lower === "/admin/v1/auth" || lower.startsWith("/admin/v1/auth/");
-}
-
-function isAuthRouteBlockedByPath(rawPathname: string): boolean | "malformed" {
-  if (isAdminAuthPathname(rawPathname)) {
-    return true;
-  }
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(rawPathname);
-  } catch {
-    return "malformed";
-  }
-  if (isAdminAuthPathname(decoded)) {
-    return true;
-  }
-  const normalized = decodeNormalizedPathname(rawPathname);
-  if (normalized === null) {
-    return "malformed";
-  }
-  return isAdminAuthPathname(normalized);
+  const normalized = `/${segments.join("/")}`;
+  return [rawPathname, decoded, normalized].some((p) => {
+    const lower = p.toLowerCase();
+    return lower === "/admin/v1/auth" || lower.startsWith("/admin/v1/auth/");
+  });
 }
 
 export interface AuthenticateAdminOptions {
@@ -220,15 +196,10 @@ export interface AuthenticateAdminOptions {
   readonly allowedOrigins?: readonly string[];
   /**
    * Explicit route policy for whether `ADMIN_API_TOKEN` is allowed on this route.
-   * When omitted, `/admin/v1/auth` and `/admin/v1/auth/*` (after percent-decoding
-   * and path-segment normalization) are always refused.
+   * `/admin/v1/auth` and `/admin/v1/auth/*` (checked fail-closed across raw,
+   * percent-decoded, and dot-normalized paths) are always refused.
    */
   readonly allowApiToken?: boolean;
-  /**
-   * Explicit override marking an auth route (where `ADMIN_API_TOKEN` is refused).
-   * Combined fail-closed with `allowApiToken` and normalized pathname matching.
-   */
-  readonly isAuthRoute?: boolean;
   /** Whether a `pre_auth = 1` session is permitted (TOTP setup/verify, logout, `/me`). */
   readonly allowPreAuth?: boolean;
   readonly sessionPolicy?: SessionPolicy;
@@ -258,16 +229,11 @@ export async function authenticateAdminRequest(
   }
 
   if (hasAuthorization) {
-    const rawPathname = new URL(request.url).pathname;
-    const pathCheck = isAuthRouteBlockedByPath(rawPathname);
+    const pathCheck = isAuthPathname(new URL(request.url).pathname);
     if (pathCheck === "malformed") {
       return { ok: false, status: 400, code: "ambiguous_auth" };
     }
-    const authRouteBlocked =
-      options.isAuthRoute === true ||
-      options.allowApiToken === false ||
-      pathCheck;
-    if (authRouteBlocked) {
+    if (options.allowApiToken === false || pathCheck) {
       return {
         ok: false,
         status: 403,

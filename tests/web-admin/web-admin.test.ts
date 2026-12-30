@@ -370,6 +370,31 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
       });
     }
 
+    // Explicit allowApiToken: false refuses ADMIN_API_TOKEN on any route; malformed % encoding fails closed with 400.
+    expect(
+      await authenticateAdminRequest(
+        new Request("https://mail.example.com/admin/v1/clients", {
+          method: "POST",
+          headers: { authorization: "Bearer secret-admin-token" },
+        }),
+        { db, cookieName, adminApiToken: "secret-admin-token", allowApiToken: false, now: t1 + 1000 },
+      ),
+    ).toEqual({
+      ok: false,
+      status: 403,
+      code: "admin_token_not_allowed_on_auth_route",
+    });
+
+    expect(
+      await authenticateAdminRequest(
+        new Request("https://mail.example.com/admin/v1/%E0%A4%A/clients", {
+          method: "POST",
+          headers: { authorization: "Bearer secret-admin-token" },
+        }),
+        { db, cookieName, adminApiToken: "secret-admin-token", now: t1 + 1000 },
+      ),
+    ).toEqual({ ok: false, status: 400, code: "ambiguous_auth" });
+
     // Sliding idle renewal caps at hardExpiresAt.
     const halfIdleLater = t1 + 5 * 60 * 60 * 1000;
     const slid = await validateAdminSessionToken(db, upgraded.token, { now: halfIdleLater });

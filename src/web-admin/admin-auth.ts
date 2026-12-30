@@ -115,28 +115,17 @@ function mapSession(row: AdminSessionRow): AdminSessionRecord {
   };
 }
 
-type ReservedBucket = {
-  readonly bucket: string;
-  readonly windowCutoffIso: string;
-};
-
 type AttemptReservation =
-  | { readonly allowed: true; readonly reserved: readonly ReservedBucket[] }
+  | { readonly allowed: true; readonly windowCutoffIso: string }
   | { readonly allowed: false; readonly retryAfterSec: number };
 
-async function refundAttemptBuckets(
-  db: WebAdminDb,
-  buckets: readonly ReservedBucket[],
-): Promise<void> {
-  if (buckets.length === 0) return;
-  await db.batch(
-    buckets.map(({ bucket, windowCutoffIso }) => ({
-      sql: `UPDATE auth_attempt_counters
-              SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
-            WHERE bucket = ? AND window_started_at > ?`,
-      params: [bucket, windowCutoffIso],
-    })),
-  );
+function refundAttemptStatement(bucket: string, windowCutoffIso: string) {
+  return {
+    sql: `UPDATE auth_attempt_counters
+            SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
+          WHERE bucket = ? AND window_started_at > ?`,
+    params: [bucket, windowCutoffIso] as const,
+  };
 }
 
 /**
@@ -154,57 +143,64 @@ async function reserveAttemptBuckets(
   const nowIso = new Date(nowMs).toISOString();
   const windowCutoffIso = new Date(nowMs - policy.windowMs).toISOString();
 
-  const statements = buckets.flatMap((bucket) => [
-    {
-      sql: `INSERT INTO auth_attempt_counters (bucket, attempts, window_started_at)
-            VALUES (?, 0, ?)
-            ON CONFLICT(bucket) DO NOTHING`,
-      params: [bucket, nowIso],
-    },
-    {
-      sql: `UPDATE auth_attempt_counters
-              SET attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
-                  window_started_at = CASE WHEN window_started_at <= ? THEN ? ELSE window_started_at END
-            WHERE bucket = ? AND (window_started_at <= ? OR attempts < ?)`,
-      params: [windowCutoffIso, windowCutoffIso, nowIso, bucket, windowCutoffIso, policy.maxAttempts],
-    },
-  ]);
+  const results = await db.batch(
+    buckets.flatMap((bucket) => [
+      {
+        sql: `INSERT INTO auth_attempt_counters (bucket, attempts, window_started_at)
+              VALUES (?, 0, ?)
+              ON CONFLICT(bucket) DO NOTHING`,
+        params: [bucket, nowIso],
+      },
+      {
+        sql: `UPDATE auth_attempt_counters
+                SET attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
+                    window_started_at = CASE WHEN window_started_at <= ? THEN ? ELSE window_started_at END
+              WHERE bucket = ? AND (window_started_at <= ? OR attempts < ?)`,
+        params: [windowCutoffIso, windowCutoffIso, nowIso, bucket, windowCutoffIso, policy.maxAttempts],
+      },
+    ]),
+  );
 
-  const results = await db.batch(statements);
-  const reserved: ReservedBucket[] = [];
-  const blockedBuckets: string[] = [];
-
+  const reserved: string[] = [];
+  const blocked: string[] = [];
   for (let i = 0; i < buckets.length; i++) {
-    const updateChanges = results[i * 2 + 1]?.changes ?? 0;
-    if (updateChanges === 1) {
-      reserved.push({ bucket: buckets[i]!, windowCutoffIso });
-    } else {
-      blockedBuckets.push(buckets[i]!);
-    }
+    if ((results[i * 2 + 1]?.changes ?? 0) === 1) reserved.push(buckets[i]!);
+    else blocked.push(buckets[i]!);
   }
 
-  if (blockedBuckets.length > 0) {
-    await refundAttemptBuckets(db, reserved);
-    let maxRetryAfterSec = 1;
-    for (const bucket of blockedBuckets) {
-      const rows = await db.query<AttemptRow>(
-        "SELECT attempts, window_started_at FROM auth_attempt_counters WHERE bucket = ?",
-        [bucket],
-      );
-      const windowStartMs = rows[0] ? Date.parse(rows[0].window_started_at) : nowMs;
-      const remainingMs = Number.isFinite(windowStartMs)
-        ? Math.max(1000, windowStartMs + policy.windowMs - nowMs)
-        : policy.windowMs;
-      maxRetryAfterSec = Math.max(maxRetryAfterSec, Math.ceil(remainingMs / 1000));
+  if (blocked.length > 0) {
+    if (reserved.length > 0) {
+      await db.batch(reserved.map((bucket) => refundAttemptStatement(bucket, windowCutoffIso)));
     }
+    const placeholders = blocked.map(() => "?").join(", ");
+    const rows = await db.query<AttemptRow>(
+      `SELECT attempts, window_started_at FROM auth_attempt_counters WHERE bucket IN (${placeholders})`,
+      blocked,
+    );
+    const maxRetryAfterSec = rows.reduce((maxSec, row) => {
+      const startMs = Date.parse(row.window_started_at);
+      const remainingMs = Number.isFinite(startMs)
+        ? Math.max(1000, startMs + policy.windowMs - nowMs)
+        : policy.windowMs;
+      return Math.max(maxSec, Math.ceil(remainingMs / 1000));
+    }, 1);
     return { allowed: false, retryAfterSec: maxRetryAfterSec };
   }
 
-  return { allowed: true, reserved };
+  return { allowed: true, windowCutoffIso };
 }
 
-async function clearAttemptBucket(db: WebAdminDb, bucket: string): Promise<void> {
-  await db.execute("DELETE FROM auth_attempt_counters WHERE bucket = ?", [bucket]);
+async function releaseAttemptBucketsOnSuccess(
+  db: WebAdminDb,
+  primaryBucket: string,
+  ipBucket: string | null,
+  windowCutoffIso: string,
+): Promise<void> {
+  const statements = [
+    { sql: "DELETE FROM auth_attempt_counters WHERE bucket = ?", params: [primaryBucket] as const },
+    ...(ipBucket ? [refundAttemptStatement(ipBucket, windowCutoffIso)] : []),
+  ];
+  await db.batch(statements);
 }
 
 export async function createAdminUser(
@@ -463,11 +459,7 @@ export async function loginAdminWithPassword(
     };
   }
 
-  await clearAttemptBucket(db, emailBucket);
-  if (ipBucket) {
-    const ipReserved = reservation.reserved.filter((r) => r.bucket === ipBucket);
-    await refundAttemptBuckets(db, ipReserved);
-  }
+  await releaseAttemptBucketsOnSuccess(db, emailBucket, ipBucket, reservation.windowCutoffIso);
 
   const user = mapUser(userRow);
   const session: AdminSessionRecord = {
@@ -729,11 +721,7 @@ export async function verifyTotpAndUpgradeSession(
     return { ok: false, status: 401, code: "invalid_totp_code" };
   }
 
-  await clearAttemptBucket(db, userBucket);
-  if (ipBucket) {
-    const ipReserved = reservation.reserved.filter((r) => r.bucket === ipBucket);
-    await refundAttemptBuckets(db, ipReserved);
-  }
+  await releaseAttemptBucketsOnSuccess(db, userBucket, ipBucket, reservation.windowCutoffIso);
 
   const upgradedSession: AdminSessionRecord = {
     ...mapSession(sessionRow),

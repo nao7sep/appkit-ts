@@ -126,6 +126,20 @@ describe("core/credentials", () => {
       ),
     ).toBe(`{"url":"https://example.test/cb?refresh_token=${REDACTED}","password":"${REDACTED}"}`);
     expect(
+      maskCredentials(
+        '{\\"url\\":\\"https://example.test/cb?refresh_token=sentinel\\",\\"password\\":\\"secret with spaces\\"}',
+      ),
+    ).toBe(`{\\"url\\":\\"https://example.test/cb?refresh_token=${REDACTED}\\",\\"password\\":\\"${REDACTED}\\"}`);
+    expect(
+      maskCredentials("https://example.test/cb?refresh_token=sentinel'private_suffix&ok=1"),
+    ).toBe(`https://example.test/cb?refresh_token=${REDACTED}&ok=1`);
+    expect(maskCredentials("https://example.test/cb?key='abc")).toBe(
+      `https://example.test/cb?key=${REDACTED}`,
+    );
+    expect(
+      maskCredentials("'https://example.test/cb?refresh_token=sentinel', 'password': 'secret with spaces'"),
+    ).toBe(`'https://example.test/cb?refresh_token=${REDACTED}', 'password': '${REDACTED}'`);
+    expect(
       maskCredentials('{"id_token":"jwt_id_123","id-token":"jwt_id_456","idToken":"jwt_id_789"}'),
     ).toBe(`{"id_token":"${REDACTED}","id-token":"${REDACTED}","idToken":"${REDACTED}"}`);
     expect(maskCredentials("id_token=jwt_id_123 id-token=jwt_id_456 idtoken=jwt_id_789")).toBe(

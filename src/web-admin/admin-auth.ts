@@ -69,7 +69,6 @@ interface SessionWithUserRow extends Record<string, unknown> {
 }
 
 interface AttemptRow extends Record<string, unknown> {
-  attempts: number;
   window_started_at: string;
 }
 
@@ -116,15 +115,15 @@ function mapSession(row: AdminSessionRow): AdminSessionRecord {
 }
 
 type AttemptReservation =
-  | { readonly allowed: true; readonly windowCutoffIso: string }
+  | { readonly allowed: true; readonly windowCutoffIso: string; readonly nowIso: string }
   | { readonly allowed: false; readonly retryAfterSec: number };
 
-function refundAttemptStatement(bucket: string, windowCutoffIso: string) {
+function refundAttemptStatement(bucket: string, windowCutoffIso: string, nowIso: string) {
   return {
     sql: `UPDATE auth_attempt_counters
             SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
-          WHERE bucket = ? AND window_started_at > ?`,
-    params: [bucket, windowCutoffIso] as const,
+          WHERE bucket = ? AND window_started_at > ? AND window_started_at <= ?`,
+    params: [bucket, windowCutoffIso, nowIso] as const,
   };
 }
 
@@ -170,11 +169,11 @@ async function reserveAttemptBuckets(
 
   if (blocked.length > 0) {
     if (reserved.length > 0) {
-      await db.batch(reserved.map((bucket) => refundAttemptStatement(bucket, windowCutoffIso)));
+      await db.batch(reserved.map((bucket) => refundAttemptStatement(bucket, windowCutoffIso, nowIso)));
     }
     const placeholders = blocked.map(() => "?").join(", ");
     const rows = await db.query<AttemptRow>(
-      `SELECT attempts, window_started_at FROM auth_attempt_counters WHERE bucket IN (${placeholders})`,
+      `SELECT window_started_at FROM auth_attempt_counters WHERE bucket IN (${placeholders})`,
       blocked,
     );
     const maxRetryAfterSec = rows.reduce((maxSec, row) => {
@@ -187,7 +186,7 @@ async function reserveAttemptBuckets(
     return { allowed: false, retryAfterSec: maxRetryAfterSec };
   }
 
-  return { allowed: true, windowCutoffIso };
+  return { allowed: true, windowCutoffIso, nowIso };
 }
 
 async function releaseAttemptBucketsOnSuccess(
@@ -195,12 +194,20 @@ async function releaseAttemptBucketsOnSuccess(
   primaryBucket: string,
   ipBucket: string | null,
   windowCutoffIso: string,
+  nowIso: string,
 ): Promise<void> {
   const statements = [
-    { sql: "DELETE FROM auth_attempt_counters WHERE bucket = ?", params: [primaryBucket] as const },
-    ...(ipBucket ? [refundAttemptStatement(ipBucket, windowCutoffIso)] : []),
+    {
+      sql: "DELETE FROM auth_attempt_counters WHERE bucket = ? AND window_started_at <= ?",
+      params: [primaryBucket, nowIso] as const,
+    },
+    ...(ipBucket ? [refundAttemptStatement(ipBucket, windowCutoffIso, nowIso)] : []),
   ];
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch {
+    // Session is already committed; best-effort counter cleanup must not discard a newly rotated token.
+  }
 }
 
 export async function createAdminUser(
@@ -459,7 +466,13 @@ export async function loginAdminWithPassword(
     };
   }
 
-  await releaseAttemptBucketsOnSuccess(db, emailBucket, ipBucket, reservation.windowCutoffIso);
+  await releaseAttemptBucketsOnSuccess(
+    db,
+    emailBucket,
+    ipBucket,
+    reservation.windowCutoffIso,
+    reservation.nowIso,
+  );
 
   const user = mapUser(userRow);
   const session: AdminSessionRecord = {
@@ -721,7 +734,13 @@ export async function verifyTotpAndUpgradeSession(
     return { ok: false, status: 401, code: "invalid_totp_code" };
   }
 
-  await releaseAttemptBucketsOnSuccess(db, userBucket, ipBucket, reservation.windowCutoffIso);
+  await releaseAttemptBucketsOnSuccess(
+    db,
+    userBucket,
+    ipBucket,
+    reservation.windowCutoffIso,
+    reservation.nowIso,
+  );
 
   const upgradedSession: AdminSessionRecord = {
     ...mapSession(sessionRow),

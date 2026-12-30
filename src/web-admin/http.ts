@@ -181,7 +181,7 @@ function isAuthPathname(rawPathname: string): boolean | "malformed" {
     else segments.push(part);
   }
   const normalized = `/${segments.join("/")}`;
-  return [rawPathname, decoded, normalized].some((p) => {
+  return [decoded, normalized].some((p) => {
     const lower = p.toLowerCase();
     return lower === "/admin/v1/auth" || lower.startsWith("/admin/v1/auth/");
   });
@@ -196,8 +196,8 @@ export interface AuthenticateAdminOptions {
   readonly allowedOrigins?: readonly string[];
   /**
    * Explicit route policy for whether `ADMIN_API_TOKEN` is allowed on this route.
-   * `/admin/v1/auth` and `/admin/v1/auth/*` (checked fail-closed across raw,
-   * percent-decoded, and dot-normalized paths) are always refused.
+   * `/admin/v1/auth` and `/admin/v1/auth/*` (checked fail-closed across percent-decoded
+   * and dot-normalized paths) are always refused.
    */
   readonly allowApiToken?: boolean;
   /** Whether a `pre_auth = 1` session is permitted (TOTP setup/verify, logout, `/me`). */

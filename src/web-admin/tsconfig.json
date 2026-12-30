@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../dist/web-admin",
+    "tsBuildInfoFile": "../../node_modules/.cache/ts/web-admin.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts"],
+  "references": [
+    { "path": "../core" }
+  ]
+}

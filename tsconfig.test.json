@@ -17,6 +17,7 @@
     { "path": "./src/counts" },
     { "path": "./src/react" },
     { "path": "./src/node" },
-    { "path": "./src/electron" }
+    { "path": "./src/electron" },
+    { "path": "./src/web-admin" }
   ]
 }

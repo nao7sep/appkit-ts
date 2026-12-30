@@ -65,6 +65,11 @@
       "import": "./dist/electron/index.js",
       "default": "./dist/electron/index.js"
     },
+    "./web-admin": {
+      "types": "./dist/web-admin/index.d.ts",
+      "import": "./dist/web-admin/index.js",
+      "default": "./dist/web-admin/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

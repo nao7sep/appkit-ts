@@ -7,6 +7,10 @@ Releases are tagged sequentially for reproducible sibling-checkout builds rather
 
 ## [Unreleased]
 
+### Added
+
+- Added the `appkit-ts/web-admin` subpath export for Cloudflare Workers (`nodejs_compat`) and Node.js 26+ services (`admin_users`, `admin_sessions`, `auth_attempt_counters`, `api_keys` schema, Workers-safe `scrypt` password hashing, RFC 6238 TOTP with atomic replay protection, host-only cookie + strict `Origin` + optional `ADMIN_API_TOKEN` request auth, versioned AES-256-GCM encryption, and 32-byte CSPRNG client API keys).
+
 ### Removed
 
 - Removed zero-consumer exports (`sweepTempFiles`, `TempSweepResult`, `TempSweepFailure`, `isOsTrashOrSnapshotDir`, `normalizeThemePreference`, `APP_DARK_COLORS`).

@@ -144,10 +144,17 @@ describe("node/atomic-file", () => {
         `,
         { eval: true, workerData: { target } },
       );
-      worker.once("message", () => resolve());
-      worker.once("error", reject);
+      let settled = false;
+      worker.once("message", () => {
+        settled = true;
+        resolve();
+      });
+      worker.once("error", (error) => {
+        settled = true;
+        reject(error);
+      });
       worker.once("exit", (code) => {
-        if (code !== 0) reject(new Error(`Worker exited with code ${code}`));
+        if (!settled) reject(new Error(`Worker exited with code ${code} before messaging`));
       });
     });
 

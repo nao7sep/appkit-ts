@@ -121,6 +121,11 @@ describe("core/credentials", () => {
       ),
     ).toBe(`https://auth.example/cb?id_token=${REDACTED}&refresh_token=${REDACTED}&ok=1`);
     expect(
+      maskCredentials(
+        '{"url":"https://example.test/cb?refresh_token=sentinel","password":"secret with spaces"}',
+      ),
+    ).toBe(`{"url":"https://example.test/cb?refresh_token=${REDACTED}","password":"${REDACTED}"}`);
+    expect(
       maskCredentials('{"id_token":"jwt_id_123","id-token":"jwt_id_456","idToken":"jwt_id_789"}'),
     ).toBe(`{"id_token":"${REDACTED}","id-token":"${REDACTED}","idToken":"${REDACTED}"}`);
     expect(maskCredentials("id_token=jwt_id_123 id-token=jwt_id_456 idtoken=jwt_id_789")).toBe(

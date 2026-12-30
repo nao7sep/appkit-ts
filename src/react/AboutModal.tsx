@@ -178,9 +178,6 @@ export function AboutModal({
 
   useEffect(() => {
     if (!opened) {
-      clearCopyTimer();
-      copyRequestRef.current += 1;
-      invalidateLinkRequests();
       setEmailCopied(false);
       setFailures({});
     }

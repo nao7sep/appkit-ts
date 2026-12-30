@@ -48,7 +48,7 @@ const ALLOWED_AUTH_SCHEMES = new Set([
 ]);
 
 const SIGNED_QUERY_RE =
-  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|signature|sig|api_key|apikey|key|token|access_token|refresh_token|id_token|pot)=)(?!\[REDACTED\](?:[&#\s]|$))([^&#\s]+)/gi;
+  /([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|signature|sig|api_key|apikey|key|token|access_token|refresh_token|id_token|pot)=)(?!\[REDACTED\](?:[&#\s"'\\]|$))((?:(?!\\["'])[^&#\s"'])+)/gi;
 const QUOTED_SECRET_KV_RE =
   /((?:\\?["'])?(?:(?:proxy-)?authorization|x-api-key|x-goog-api-key|x[_-]?key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential|googleaccessid|awsaccesskeyid|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|(?:set-)?cookies?|password|passwd|signature|sig|token|secret)(?:\\?["'])?\s*[:=]\s*)(\\"|\\'|["'])((?:(?!\2)(?:\\.|[^\\\r\n]))*\\?)(\2|(?=\r|\n|$))/gi;
 const AUTH_HEADER_RE =

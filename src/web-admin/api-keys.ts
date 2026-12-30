@@ -87,9 +87,9 @@ export async function createClientApiKey(
 }
 
 /**
- * Verify a raw client API key by SHA-256 hash lookup and constant-time hash
- * comparison. Performs zero per-request database writes (no synchronous
- * `last_used_at` update).
+ * Verify a raw client API key by indexed SHA-256 hash lookup (and optional
+ * exact issuance prefix check). Performs zero per-request database writes
+ * (no synchronous `last_used_at` update).
  */
 export async function verifyClientApiKey(
   db: WebAdminDb,

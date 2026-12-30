@@ -227,6 +227,7 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
 
     // Enroll TOTP and verify code; session token rotates and replays are rejected.
     const enrolled = await beginTotpEnrollment(db, {
+      sessionId: login.session.id,
       userId: user.id,
       issuer: "MailSwitch",
       encryptionKey: masterKey,
@@ -254,6 +255,7 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
     expect(await validateAdminSessionToken(db, login.token, { now: t1 })).toBeNull();
     expect(
       await beginTotpEnrollment(db, {
+        sessionId: login.session.id,
         userId: user.id,
         issuer: "MailSwitch",
         encryptionKey: masterKey,
@@ -347,10 +349,11 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
       code: "admin_token_not_allowed_on_auth_route",
     });
 
-    // Percent-encoded and dot-segment auth paths also refuse ADMIN_API_TOKEN.
+    // Percent-encoded and dot-segment auth paths (including raw auth prefix with ..%2F) refuse ADMIN_API_TOKEN.
     for (const url of [
       "https://mail.example.com/admin/v1/%61uth/totp/setup",
       "https://mail.example.com/admin/v1/clients/../auth/login",
+      "https://mail.example.com/admin/v1/auth/..%2Fclients",
     ]) {
       expect(
         await authenticateAdminRequest(
@@ -564,17 +567,41 @@ describe("web-admin full auth, TOTP replay, HTTP guards, and client API keys", (
     const rowAfterStale = raw.prepare("SELECT totp_enabled FROM admin_users WHERE id = ?").get(user.id) as { totp_enabled: number };
     expect(rowAfterStale.totp_enabled).toBe(0);
 
-    // 4. Valid verification with rotated primary key2 (previous key1) succeeds and re-encrypts under key2.
-    const codeB = computeTotpAtStep(enrolledBSecret, stepA);
-    const upgraded = await verifyTotpAndUpgradeSession(db, {
-      sessionId: login.session.id,
-      userId: user.id,
-      code: codeB,
-      encryptionKey: key2,
-      previousEncryptionKeys: [key1],
-      now: t2 + 1200,
+    // 4. Two concurrent pre-auth sessions submitting the same TOTP step:
+    // session A wins and upgrades; session B gets 401 AND keeps its pre_auth=1 cookie intact.
+    const loginB = await loginAdminWithPassword(db, {
+      email: "race@example.com",
+      password: "brand-new-password-456",
+      now: t2 + 1150,
     });
-    expect(upgraded.ok).toBe(true);
+    expect(loginB.ok).toBe(true);
+    if (!loginB.ok) return;
+
+    const codeB = computeTotpAtStep(enrolledBSecret, stepA);
+    const [resA, resB] = await Promise.all([
+      verifyTotpAndUpgradeSession(db, {
+        sessionId: login.session.id,
+        userId: user.id,
+        code: codeB,
+        encryptionKey: key2,
+        previousEncryptionKeys: [key1],
+        now: t2 + 1200,
+      }),
+      verifyTotpAndUpgradeSession(db, {
+        sessionId: loginB.session.id,
+        userId: user.id,
+        code: codeB,
+        encryptionKey: key2,
+        previousEncryptionKeys: [key1],
+        now: t2 + 1200,
+      }),
+    ]);
+    expect([resA.ok, resB.ok].sort()).toEqual([false, true]);
+    const loserSession = resA.ok ? loginB : login;
+    const loserCheck = await validateAdminSessionToken(db, loserSession.token, { now: t2 + 1250 });
+    expect(loserCheck).not.toBeNull();
+    expect(loserCheck!.session.preAuth).toBe(true);
+
     const rotatedRow = raw.prepare("SELECT totp_secret_enc FROM admin_users WHERE id = ?").get(user.id) as { totp_secret_enc: string };
     // Must now decrypt with key2 alone (no previousKeys).
     expect(decryptVersioned(rotatedRow.totp_secret_enc, key2, `admin_users:totp_secret_enc:${user.id}`)).toBe(enrolledBSecret);

@@ -115,27 +115,35 @@ function mapSession(row: AdminSessionRow): AdminSessionRecord {
   };
 }
 
+type ReservedBucket = {
+  readonly bucket: string;
+  readonly windowCutoffIso: string;
+};
+
 type AttemptReservation =
-  | { readonly allowed: true }
+  | { readonly allowed: true; readonly reserved: readonly ReservedBucket[] }
   | { readonly allowed: false; readonly retryAfterSec: number };
 
 async function refundAttemptBuckets(
   db: WebAdminDb,
-  buckets: readonly string[],
+  buckets: readonly ReservedBucket[],
 ): Promise<void> {
-  for (const bucket of buckets) {
-    await db.execute(
-      `UPDATE auth_attempt_counters
-         SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
-       WHERE bucket = ?`,
-      [bucket],
-    );
-  }
+  if (buckets.length === 0) return;
+  await db.batch(
+    buckets.map(({ bucket, windowCutoffIso }) => ({
+      sql: `UPDATE auth_attempt_counters
+              SET attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
+            WHERE bucket = ? AND window_started_at > ?`,
+      params: [bucket, windowCutoffIso],
+    })),
+  );
 }
 
 /**
  * Atomically reserve one attempt across every bucket BEFORE credential
- * verification, preventing parallel requests from bypassing the limit.
+ * verification in a single batch. Rejected buckets are never incremented past
+ * `policy.maxAttempts`, and any partially reserved buckets are refunded within
+ * the same window.
  */
 async function reserveAttemptBuckets(
   db: WebAdminDb,
@@ -145,42 +153,54 @@ async function reserveAttemptBuckets(
 ): Promise<AttemptReservation> {
   const nowIso = new Date(nowMs).toISOString();
   const windowCutoffIso = new Date(nowMs - policy.windowMs).toISOString();
-  const reserved: string[] = [];
 
-  for (const bucket of buckets) {
-    const rows = await db.query<AttemptRow>(
-      `INSERT INTO auth_attempt_counters (bucket, attempts, window_started_at)
-       VALUES (?, 1, ?)
-       ON CONFLICT(bucket) DO UPDATE SET
-         attempts = CASE
-           WHEN window_started_at <= ? THEN 1
-           WHEN attempts <= ? THEN attempts + 1
-           ELSE attempts
-         END,
-         window_started_at = CASE
-           WHEN window_started_at <= ? THEN excluded.window_started_at
-           ELSE window_started_at
-         END
-       RETURNING attempts, window_started_at`,
-      [bucket, nowIso, windowCutoffIso, policy.maxAttempts, windowCutoffIso],
-    );
-    const row = rows[0];
-    if (!row || row.attempts > policy.maxAttempts) {
-      if (reserved.length > 0) {
-        await refundAttemptBuckets(db, reserved);
-      }
-      const windowStartMs = row ? Date.parse(row.window_started_at) : nowMs;
+  const statements = buckets.flatMap((bucket) => [
+    {
+      sql: `INSERT INTO auth_attempt_counters (bucket, attempts, window_started_at)
+            VALUES (?, 0, ?)
+            ON CONFLICT(bucket) DO NOTHING`,
+      params: [bucket, nowIso],
+    },
+    {
+      sql: `UPDATE auth_attempt_counters
+              SET attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
+                  window_started_at = CASE WHEN window_started_at <= ? THEN ? ELSE window_started_at END
+            WHERE bucket = ? AND (window_started_at <= ? OR attempts < ?)`,
+      params: [windowCutoffIso, windowCutoffIso, nowIso, bucket, windowCutoffIso, policy.maxAttempts],
+    },
+  ]);
+
+  const results = await db.batch(statements);
+  const reserved: ReservedBucket[] = [];
+  const blockedBuckets: string[] = [];
+
+  for (let i = 0; i < buckets.length; i++) {
+    const updateChanges = results[i * 2 + 1]?.changes ?? 0;
+    if (updateChanges === 1) {
+      reserved.push({ bucket: buckets[i]!, windowCutoffIso });
+    } else {
+      blockedBuckets.push(buckets[i]!);
+    }
+  }
+
+  if (blockedBuckets.length > 0) {
+    await refundAttemptBuckets(db, reserved);
+    let maxRetryAfterSec = 1;
+    for (const bucket of blockedBuckets) {
+      const rows = await db.query<AttemptRow>(
+        "SELECT attempts, window_started_at FROM auth_attempt_counters WHERE bucket = ?",
+        [bucket],
+      );
+      const windowStartMs = rows[0] ? Date.parse(rows[0].window_started_at) : nowMs;
       const remainingMs = Number.isFinite(windowStartMs)
         ? Math.max(1000, windowStartMs + policy.windowMs - nowMs)
         : policy.windowMs;
-      return {
-        allowed: false,
-        retryAfterSec: Math.ceil(remainingMs / 1000),
-      };
+      maxRetryAfterSec = Math.max(maxRetryAfterSec, Math.ceil(remainingMs / 1000));
     }
-    reserved.push(bucket);
+    return { allowed: false, retryAfterSec: maxRetryAfterSec };
   }
-  return { allowed: true };
+
+  return { allowed: true, reserved };
 }
 
 async function clearAttemptBucket(db: WebAdminDb, bucket: string): Promise<void> {
@@ -414,13 +434,13 @@ export async function loginAdminWithPassword(
   const userAgent = input.userAgent?.trim().slice(0, 512) || null;
 
   // Conditional insert prevents an in-flight login from creating a session
-  // after a concurrent password reset or account suspension.
+  // after a concurrent password reset, TOTP enrollment, or account suspension.
   const inserted = await db.execute(
     `INSERT INTO admin_sessions
        (id, user_id, token_hash, pre_auth, expires_at, hard_expires_at, ip, user_agent, created_at)
      SELECT ?, id, ?, ?, ?, ?, ?, ?, ?
      FROM admin_users
-     WHERE id = ? AND password_hash = ? AND suspended_at IS NULL`,
+     WHERE id = ? AND password_hash = ? AND totp_enabled = ? AND suspended_at IS NULL`,
     [
       sessionId,
       tokenHash,
@@ -432,6 +452,7 @@ export async function loginAdminWithPassword(
       nowIso,
       userRow.id,
       userRow.password_hash,
+      userRow.totp_enabled,
     ],
   );
   if (inserted.changes !== 1) {
@@ -444,7 +465,8 @@ export async function loginAdminWithPassword(
 
   await clearAttemptBucket(db, emailBucket);
   if (ipBucket) {
-    await refundAttemptBuckets(db, [ipBucket]);
+    const ipReserved = reservation.reserved.filter((r) => r.bucket === ipBucket);
+    await refundAttemptBuckets(db, ipReserved);
   }
 
   const user = mapUser(userRow);
@@ -483,16 +505,16 @@ export type TotpEnrollmentResult =
 
 /**
  * Generate and persist an encrypted TOTP secret for an admin who does not yet
- * have TOTP enabled (`totp_enabled = 0`). When `sessionId` is provided, the
- * write is fenced on that `pre_auth = 1` session still being live.
+ * have TOTP enabled (`totp_enabled = 0`), fenced on a live `pre_auth = 1`
+ * session for that user.
  */
 export async function beginTotpEnrollment(
   db: WebAdminDb,
   input: {
+    readonly sessionId: string;
     readonly userId: string;
     readonly issuer: string;
     readonly encryptionKey: Uint8Array;
-    readonly sessionId?: string;
     readonly now?: Date | number;
   },
 ): Promise<TotpEnrollmentResult> {
@@ -511,32 +533,22 @@ export async function beginTotpEnrollment(
 
   const secret = generateTotpSecret();
   const encrypted = encryptVersioned(secret, input.encryptionKey, totpSecretAad(userRow.id));
-  const updated =
-    input.sessionId !== undefined
-      ? await db.execute(
-          `UPDATE admin_users
-             SET totp_secret_enc = ?, updated_at = ?
-           WHERE id = ? AND suspended_at IS NULL AND totp_enabled = 0
-             AND EXISTS (
-               SELECT 1 FROM admin_sessions
-               WHERE id = ? AND user_id = ? AND pre_auth = 1 AND expires_at > ? AND hard_expires_at > ?
-             )`,
-          [encrypted, nowIso, userRow.id, input.sessionId, userRow.id, nowIso, nowIso],
-        )
-      : await db.execute(
-          `UPDATE admin_users
-             SET totp_secret_enc = ?, updated_at = ?
-           WHERE id = ? AND suspended_at IS NULL AND totp_enabled = 0`,
-          [encrypted, nowIso, userRow.id],
-        );
+  const updated = await db.execute(
+    `UPDATE admin_users
+       SET totp_secret_enc = ?, updated_at = ?
+     WHERE id = ? AND suspended_at IS NULL AND totp_enabled = 0
+       AND EXISTS (
+         SELECT 1 FROM admin_sessions
+         WHERE id = ? AND user_id = ? AND pre_auth = 1 AND expires_at > ? AND hard_expires_at > ?
+       )`,
+    [encrypted, nowIso, userRow.id, input.sessionId, userRow.id, nowIso, nowIso],
+  );
   if (updated.changes !== 1) {
     const refreshed = await getAdminUserById(db, userRow.id);
     if (refreshed?.totpEnabled) {
       return { ok: false, status: 409, code: "totp_already_enabled" };
     }
-    return input.sessionId !== undefined
-      ? { ok: false, status: 401, code: "invalid_session" }
-      : { ok: false, status: 404, code: "user_not_found" };
+    return { ok: false, status: 401, code: "invalid_session" };
   }
 
   return {
@@ -656,42 +668,24 @@ export async function verifyTotpAndUpgradeSession(
   const newExpiresAt = new Date(nowMs + sessionPolicy.idleTtlMs).toISOString();
   const newHardExpiresAt = new Date(nowMs + sessionPolicy.hardTtlMs).toISOString();
 
-  // Single atomic batch: statement 1 fences on exact `totp_secret_enc`, monotonic
-  // `totp_last_step`, unsuspended user, AND live pre_auth session; statement 2
-  // fences on statement 1 having advanced `totp_last_step` and upgrades the session.
+  // Single atomic batch with request-unique dependency:
+  // Statement 1 upgrades the session ONLY if the user row still matches the
+  // verified secret and has NOT yet consumed `verified.step`.
+  // Statement 2 advances `totp_last_step` ONLY if statement 1 rotated this
+  // exact session to `newTokenHash` (`pre_auth = 0`). A losing concurrent
+  // session sees `totp_last_step >= verified.step` in statement 1 and leaves
+  // both its own session row and the user row completely untouched.
   const batchResults = await db.batch([
-    {
-      sql: `UPDATE admin_users
-              SET totp_enabled = 1, totp_secret_enc = ?, totp_last_step = ?, updated_at = ?
-            WHERE id = ?
-              AND suspended_at IS NULL
-              AND totp_secret_enc = ?
-              AND (totp_last_step IS NULL OR totp_last_step < ?)
-              AND EXISTS (
-                SELECT 1 FROM admin_sessions
-                WHERE id = ? AND user_id = ? AND pre_auth = 1 AND expires_at > ? AND hard_expires_at > ?
-              )`,
-      params: [
-        nextSecretEnc,
-        verified.step,
-        nowIso,
-        userRow.id,
-        userRow.totp_secret_enc,
-        verified.step,
-        sessionRow.id,
-        userRow.id,
-        nowIso,
-        nowIso,
-      ],
-    },
     {
       sql: `UPDATE admin_sessions
               SET token_hash = ?, pre_auth = 0, expires_at = ?, hard_expires_at = ?
             WHERE id = ? AND user_id = ? AND pre_auth = 1 AND expires_at > ? AND hard_expires_at > ?
               AND EXISTS (
                 SELECT 1 FROM admin_users
-                WHERE id = ? AND suspended_at IS NULL AND totp_enabled = 1
-                  AND totp_secret_enc = ? AND totp_last_step = ?
+                WHERE id = ?
+                  AND suspended_at IS NULL
+                  AND totp_secret_enc = ?
+                  AND (totp_last_step IS NULL OR totp_last_step < ?)
               )`,
       params: [
         newTokenHash,
@@ -702,8 +696,31 @@ export async function verifyTotpAndUpgradeSession(
         nowIso,
         nowIso,
         userRow.id,
+        userRow.totp_secret_enc,
+        verified.step,
+      ],
+    },
+    {
+      sql: `UPDATE admin_users
+              SET totp_enabled = 1, totp_secret_enc = ?, totp_last_step = ?, updated_at = ?
+            WHERE id = ?
+              AND suspended_at IS NULL
+              AND totp_secret_enc = ?
+              AND (totp_last_step IS NULL OR totp_last_step < ?)
+              AND EXISTS (
+                SELECT 1 FROM admin_sessions
+                WHERE id = ? AND user_id = ? AND token_hash = ? AND pre_auth = 0
+              )`,
+      params: [
         nextSecretEnc,
         verified.step,
+        nowIso,
+        userRow.id,
+        userRow.totp_secret_enc,
+        verified.step,
+        sessionRow.id,
+        userRow.id,
+        newTokenHash,
       ],
     },
   ]);
@@ -714,7 +731,8 @@ export async function verifyTotpAndUpgradeSession(
 
   await clearAttemptBucket(db, userBucket);
   if (ipBucket) {
-    await refundAttemptBuckets(db, [ipBucket]);
+    const ipReserved = reservation.reserved.filter((r) => r.bucket === ipBucket);
+    await refundAttemptBuckets(db, ipReserved);
   }
 
   const upgradedSession: AdminSessionRecord = {

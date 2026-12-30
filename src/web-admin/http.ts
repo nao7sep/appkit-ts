@@ -186,8 +186,29 @@ function decodeNormalizedPathname(rawPathname: string): string | null {
   return `/${segments.join("/")}`;
 }
 
-function isAdminAuthPathname(normalizedPath: string): boolean {
-  return normalizedPath === "/admin/v1/auth" || normalizedPath.startsWith("/admin/v1/auth/");
+function isAdminAuthPathname(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return lower === "/admin/v1/auth" || lower.startsWith("/admin/v1/auth/");
+}
+
+function isAuthRouteBlockedByPath(rawPathname: string): boolean | "malformed" {
+  if (isAdminAuthPathname(rawPathname)) {
+    return true;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return "malformed";
+  }
+  if (isAdminAuthPathname(decoded)) {
+    return true;
+  }
+  const normalized = decodeNormalizedPathname(rawPathname);
+  if (normalized === null) {
+    return "malformed";
+  }
+  return isAdminAuthPathname(normalized);
 }
 
 export interface AuthenticateAdminOptions {
@@ -237,14 +258,15 @@ export async function authenticateAdminRequest(
   }
 
   if (hasAuthorization) {
-    const normalizedPath = decodeNormalizedPathname(new URL(request.url).pathname);
-    if (normalizedPath === null) {
+    const rawPathname = new URL(request.url).pathname;
+    const pathCheck = isAuthRouteBlockedByPath(rawPathname);
+    if (pathCheck === "malformed") {
       return { ok: false, status: 400, code: "ambiguous_auth" };
     }
     const authRouteBlocked =
       options.isAuthRoute === true ||
       options.allowApiToken === false ||
-      isAdminAuthPathname(normalizedPath);
+      pathCheck;
     if (authRouteBlocked) {
       return {
         ok: false,

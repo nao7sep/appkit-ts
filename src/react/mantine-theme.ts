@@ -10,9 +10,9 @@ import {
 } from "@mantine/core";
 
 const DEFAULT_UI_FONT_FAMILY =
-  'var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif)';
+  'var(--font-ui, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)';
 const DEFAULT_MONO_FONT_FAMILY =
-  'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)';
+  'var(--font-mono, ui-monospace, "Menlo", "Consolas", monospace)';
 
 const MODAL_DEFAULT_PROPS = {
   centered: true,

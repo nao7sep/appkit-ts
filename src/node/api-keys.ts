@@ -227,6 +227,18 @@ export interface ApiKeyStoreOptions {
   readonly supportedVersion?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly onPermissionWarning?: (warning: string) => void;
+  readonly onMalformedValue?: (keyId: string) => void;
+}
+
+export type ApiKeyFileState = ApiKeysFileReadResult["status"];
+
+export interface ApiKeyStatus {
+  readonly fileState: ApiKeyFileState;
+  readonly version?: number;
+  readonly reason?: string;
+  readonly hasEnv: boolean;
+  readonly hasStored: boolean;
+  readonly storedMask: string | null;
 }
 
 export interface ResolvedApiKey {
@@ -239,6 +251,7 @@ export interface ApiKeyStore {
   hasEnv(keyId: string): boolean;
   hasStored(keyId: string): Promise<boolean>;
   peek(keyId: string): Promise<string | null>;
+  status(keyId: string): Promise<ApiKeyStatus>;
   resolve(keyId: string): Promise<ResolvedApiKey | null>;
   write(keyId: string, value: string): Promise<void>;
   clear(keyId: string): Promise<void>;
@@ -258,6 +271,7 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     supportedVersion = 1,
     env = process.env,
     onPermissionWarning,
+    onMalformedValue,
   } = options;
 
   let warnedPermission = false;
@@ -318,7 +332,10 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     }
     if (typeof raw !== "string") return null;
     const decoded = deobfuscateSecret(raw);
-    if (decoded === null) return null;
+    if (decoded === null) {
+      onMalformedValue?.(keyId);
+      return null;
+    }
     const trimmed = decoded.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
@@ -396,6 +413,47 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
       return enqueue(async () => {
         const state = await inspectFile();
         return extractStoredKey(state, normalizedId);
+      });
+    },
+    status(keyId) {
+      const normalizedId = normalizeKeyId(keyId);
+      const hasEnv = readEnvValue(normalizedId) !== null;
+      return enqueue(async () => {
+        const state = await inspectFile();
+        if (state.status === "ok") {
+          const stored = extractStoredKey(state, normalizedId);
+          return {
+            fileState: "ok",
+            version: state.version,
+            hasEnv,
+            hasStored: stored !== null,
+            storedMask: stored !== null ? maskApiKeyPreview(stored) : null,
+          };
+        }
+        if (state.status === "newer") {
+          return {
+            fileState: "newer",
+            version: state.version,
+            hasEnv,
+            hasStored: false,
+            storedMask: null,
+          };
+        }
+        if (state.status === "invalid" || state.status === "unreadable") {
+          return {
+            fileState: state.status,
+            reason: state.reason,
+            hasEnv,
+            hasStored: false,
+            storedMask: null,
+          };
+        }
+        return {
+          fileState: "missing",
+          hasEnv,
+          hasStored: false,
+          storedMask: null,
+        };
       });
     },
     resolve(keyId) {

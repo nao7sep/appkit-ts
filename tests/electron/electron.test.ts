@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  mockExecFileSync,
   mockDisplays,
   mockWindows,
   mockFocusedWindow,
@@ -11,11 +12,16 @@ const {
   mockShowMessageBox,
   mockNativeThemeListeners,
   mockNativeTheme,
+  mockSystemPreferencesListeners,
+  mockSystemPreferences,
   mockPowerSaveBlocker,
   mockShell,
 } = vi.hoisted(() => {
   const listeners = new Set<() => void>();
+  const macListeners = new Map<number, () => void>();
+  let nextMacId = 1;
   return {
+    mockExecFileSync: vi.fn(),
     mockDisplays: { value: [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }] },
     mockWindows: { value: [] as Array<Record<string, unknown>> },
     mockFocusedWindow: { value: null as Record<string, unknown> | null },
@@ -32,6 +38,18 @@ const {
         if (event === "updated") listeners.delete(cb);
       }),
     },
+    mockSystemPreferencesListeners: macListeners,
+    mockSystemPreferences: {
+      getUserDefault: vi.fn(() => ""),
+      subscribeNotification: vi.fn((_event: string, cb: () => void) => {
+        const id = nextMacId++;
+        macListeners.set(id, cb);
+        return id;
+      }),
+      unsubscribeNotification: vi.fn((id: number) => {
+        macListeners.delete(id);
+      }),
+    },
     mockPowerSaveBlocker: {
       start: vi.fn(() => 7),
       stop: vi.fn(),
@@ -41,6 +59,14 @@ const {
       showItemInFolder: vi.fn(),
       openPath: vi.fn(async () => ""),
     },
+  };
+});
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    execFileSync: mockExecFileSync,
   };
 });
 
@@ -57,6 +83,7 @@ vi.mock("electron", () => ({
     showMessageBox: mockShowMessageBox,
   },
   nativeTheme: mockNativeTheme,
+  systemPreferences: mockSystemPreferences,
   powerSaveBlocker: mockPowerSaveBlocker,
   shell: mockShell,
 }));
@@ -79,6 +106,7 @@ import {
   openLogsFolder,
   revealWindow,
   showMessageDialog,
+  systemAppearance,
   windowBackground,
 } from "../../src/electron/index.js";
 
@@ -99,6 +127,12 @@ beforeEach(() => {
   mockNativeThemeListeners.clear();
   mockNativeTheme.themeSource = "system";
   mockNativeTheme.shouldUseDarkColors = false;
+  mockSystemPreferencesListeners.clear();
+  mockSystemPreferences.getUserDefault.mockReset();
+  mockSystemPreferences.getUserDefault.mockReturnValue("");
+  mockSystemPreferences.subscribeNotification.mockClear();
+  mockSystemPreferences.unsubscribeNotification.mockClear();
+  mockExecFileSync.mockReset();
   mockPowerSaveBlocker.start.mockClear();
   mockPowerSaveBlocker.stop.mockClear();
   mockShell.openExternal.mockReset();
@@ -292,6 +326,97 @@ describe("electron/theme", () => {
     expect(win.setBackgroundColor).toHaveBeenLastCalledWith(LIGHT_WINDOW_BACKGROUND);
 
     unsub();
+  });
+
+  it("reports real OS appearance under forced theme across platforms and deduplicates macOS notifications", () => {
+    const originalPlatform = process.platform;
+    const setPlatform = (platform: NodeJS.Platform): void => {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    };
+
+    try {
+      // macOS reads AppleInterfaceStyle even when themeSource is forced to light
+      setPlatform("darwin");
+      mockNativeTheme.themeSource = "light";
+      mockNativeTheme.shouldUseDarkColors = false;
+      mockSystemPreferences.getUserDefault.mockReturnValue("Dark");
+      expect(systemAppearance()).toBe("dark");
+
+      mockSystemPreferences.getUserDefault.mockReturnValue("");
+      expect(systemAppearance()).toBe("light");
+
+      // Forced theme + macOS AppleInterfaceThemeChangedNotification
+      const win = { isDestroyed: () => false, setBackgroundColor: vi.fn() };
+      mockWindows.value = [win];
+      const onChanged = vi.fn();
+      const unsubForced = followOsThemeChanges(onChanged);
+      expect(mockSystemPreferences.subscribeNotification).toHaveBeenCalledWith(
+        "AppleInterfaceThemeChangedNotification",
+        expect.any(Function),
+      );
+      mockSystemPreferences.getUserDefault.mockReturnValue("Dark");
+      for (const cb of mockSystemPreferencesListeners.values()) cb();
+      for (const cb of mockSystemPreferencesListeners.values()) cb(); // duplicate
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(onChanged).toHaveBeenCalledWith(true);
+      // Window background stays pinned to the forced app theme (light).
+      expect(win.setBackgroundColor).not.toHaveBeenCalled();
+      unsubForced();
+      expect(mockSystemPreferences.unsubscribeNotification).toHaveBeenCalledTimes(1);
+      expect(mockSystemPreferencesListeners.size).toBe(0);
+
+      // Following system deduplicates back-to-back nativeTheme + macOS notifications
+      mockNativeTheme.themeSource = "system";
+      mockNativeTheme.shouldUseDarkColors = false;
+      mockSystemPreferences.getUserDefault.mockReturnValue("");
+      const onSystemChanged = vi.fn();
+      const unsubSystem = followOsThemeChanges(onSystemChanged);
+      mockNativeTheme.shouldUseDarkColors = true;
+      mockSystemPreferences.getUserDefault.mockReturnValue("Dark");
+      for (const cb of mockNativeThemeListeners) cb();
+      for (const cb of mockSystemPreferencesListeners.values()) cb();
+      expect(onSystemChanged).toHaveBeenCalledTimes(1);
+      expect(onSystemChanged).toHaveBeenCalledWith(true);
+      unsubSystem();
+
+      // Windows queries AppsUseLightTheme under forced theme and falls back on error
+      setPlatform("win32");
+      mockNativeTheme.themeSource = "light";
+      mockNativeTheme.shouldUseDarkColors = false;
+      mockExecFileSync.mockReturnValueOnce("    AppsUseLightTheme    REG_DWORD    0x0\r\n");
+      expect(systemAppearance()).toBe("dark");
+      expect(mockExecFileSync).toHaveBeenCalledWith(
+        "reg",
+        [
+          "query",
+          "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+          "/v",
+          "AppsUseLightTheme",
+        ],
+        { encoding: "utf8", timeout: 2000, windowsHide: true },
+      );
+
+      mockExecFileSync.mockReturnValueOnce("    AppsUseLightTheme    REG_DWORD    0x00000000\r\n");
+      expect(systemAppearance()).toBe("dark");
+
+      mockExecFileSync.mockReturnValueOnce("    AppsUseLightTheme    REG_DWORD    0x1\r\n");
+      expect(systemAppearance()).toBe("light");
+
+      // reg query error falls back safely without throwing
+      mockExecFileSync.mockImplementationOnce(() => {
+        throw new Error("reg missing");
+      });
+      expect(systemAppearance()).toBe("light");
+
+      // Other platforms fall back to last observed system appearance without throwing
+      setPlatform("linux");
+      mockNativeTheme.themeSource = "system";
+      mockNativeTheme.shouldUseDarkColors = true;
+      applyThemePreference("light");
+      expect(systemAppearance()).toBe("dark");
+    } finally {
+      setPlatform(originalPlatform);
+    }
   });
 });
 

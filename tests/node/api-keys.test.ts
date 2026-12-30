@@ -1,3 +1,16 @@
+const { openCallCount } = vi.hoisted(() => ({ openCallCount: { value: 0 } }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: (...args: Parameters<typeof actual.open>) => {
+      openCallCount.value += 1;
+      return actual.open(...args);
+    },
+  };
+});
+
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -241,5 +254,92 @@ describe("node/api-keys store", () => {
         expect((await stat(filePath)).mode & 0o777).toBe(0o644);
       }
     }
+  });
+
+  it("reports status in a single file read and notifies onMalformedValue on reads", async () => {
+    const dir = await makeTempDir();
+    const filePath = join(dir, "api-keys.json");
+    const malformedCalls: string[] = [];
+    const env: NodeJS.ProcessEnv = { OPENAI_API_KEY: "sk-env-openai-123456" };
+    const store = createApiKeyStore({
+      filePath,
+      owner: "demo",
+      env,
+      onMalformedValue: (keyId) => malformedCalls.push(keyId),
+    });
+
+    // Missing file
+    expect(await store.status("openai")).toEqual({
+      fileState: "missing",
+      hasEnv: true,
+      hasStored: false,
+      storedMask: null,
+    });
+
+    // Valid stored key + malformed obf: value
+    await writeFile(
+      filePath,
+      JSON.stringify({
+        format: "demo/api-keys@1",
+        keys: {
+          openai: obfuscateSecret("sk-proj-stored-9876"),
+          anthropic: "obf:not-valid!!!",
+        },
+      }),
+      "utf8",
+    );
+
+    openCallCount.value = 0;
+    const okStatus = await store.status("openai");
+    expect(okStatus).toEqual({
+      fileState: "ok",
+      version: 1,
+      hasEnv: true,
+      hasStored: true,
+      storedMask: maskApiKeyPreview("sk-proj-stored-9876"),
+    });
+    expect(openCallCount.value).toBe(1);
+
+    // onMalformedValue fires for hasStored, peek, resolve (when env absent), and status
+    expect(await store.hasStored("Anthropic")).toBe(false);
+    expect(await store.peek("anthropic")).toBeNull();
+    expect(await store.resolve("anthropic")).toBeNull();
+    expect(await store.status("anthropic")).toEqual({
+      fileState: "ok",
+      version: 1,
+      hasEnv: false,
+      hasStored: false,
+      storedMask: null,
+    });
+    expect(malformedCalls).toEqual([
+      "anthropic",
+      "anthropic",
+      "anthropic",
+      "anthropic",
+    ]);
+
+    // Newer format file
+    await writeFile(
+      filePath,
+      JSON.stringify({ format: "demo/api-keys@3", keys: {} }),
+      "utf8",
+    );
+    expect(await store.status("openai")).toEqual({
+      fileState: "newer",
+      version: 3,
+      hasEnv: true,
+      hasStored: false,
+      storedMask: null,
+    });
+
+    // Invalid JSON file
+    await writeFile(filePath, "{secret-leak", "utf8");
+    const invalidStatus = await store.status("anthropic");
+    expect(invalidStatus.fileState).toBe("invalid");
+    expect(invalidStatus.reason).toBeTruthy();
+    expect(invalidStatus.reason).not.toContain("secret-leak");
+    expect(invalidStatus.hasEnv).toBe(false);
+    expect(invalidStatus.hasStored).toBe(false);
+    expect(invalidStatus.storedMask).toBeNull();
   });
 });

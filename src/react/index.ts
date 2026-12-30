@@ -3,6 +3,7 @@ export * from "./AppModal.js";
 export * from "./OperationResult.js";
 export * from "./RootErrorBoundary.js";
 export * from "./ShortPath.js";
+export * from "./ShortcutsModal.js";
 export * from "./WholeNumberInput.js";
 export * from "./external-drop.js";
 export * from "./ime.js";

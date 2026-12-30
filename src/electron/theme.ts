@@ -24,8 +24,10 @@ export function windowBackground(
 }
 
 /**
- * Return the OS app appearance (`"dark"` or `"light"`) even while
- * `nativeTheme.themeSource` is forced to `"light"` or `"dark"`. Never throws.
+ * Return the OS app appearance (`"dark"` or `"light"`) on macOS and Windows
+ * even while `nativeTheme.themeSource` is forced to `"light"` or `"dark"`,
+ * falling back best-effort to `nativeTheme.shouldUseDarkColors` when an OS
+ * query is unavailable. Never throws.
  */
 export function systemAppearance(): Appearance {
   try {

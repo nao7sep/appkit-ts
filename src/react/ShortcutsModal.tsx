@@ -119,8 +119,9 @@ export function ShortcutsModal({
                     <Kbd
                       size="xs"
                       style={{
-                        flexShrink: 0,
-                        maxWidth: "100%",
+                        flexShrink: 1,
+                        minWidth: 0,
+                        maxWidth: "60%",
                         whiteSpace: "normal",
                         overflowWrap: "anywhere",
                         paddingInline: "0.45rem",

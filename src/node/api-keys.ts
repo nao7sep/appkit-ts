@@ -348,7 +348,7 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     return { value: trimmed.length > 0 ? trimmed : null, malformed: false };
   }
 
-  function removeCaseVariants(keys: Record<string, string>, normalizedId: string): void {
+  function removeCaseVariants(keys: Record<string, unknown>, normalizedId: string): void {
     for (const existingKey of Object.keys(keys)) {
       if (existingKey.toLowerCase() === normalizedId) {
         delete keys[existingKey];
@@ -357,7 +357,7 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
   }
 
   async function mutateKeys(
-    mutate: (keys: Record<string, string>) => void,
+    mutate: (keys: Record<string, unknown>) => void,
   ): Promise<void> {
     const state = await inspectFile();
     if (state.status === "newer") {
@@ -370,12 +370,9 @@ export function createApiKeyStore(options: ApiKeyStoreOptions): ApiKeyStore {
     }
 
     const baseDocument = state.status === "ok" ? { ...state.document } : {};
-    const existingKeys: Record<string, string> = {};
-    if (isRecord(baseDocument.keys)) {
-      for (const [k, v] of Object.entries(baseDocument.keys)) {
-        if (typeof v === "string") existingKeys[k] = v;
-      }
-    }
+    const existingKeys: Record<string, unknown> = isRecord(baseDocument.keys)
+      ? { ...baseDocument.keys }
+      : {};
 
     const beforeSnapshot = JSON.stringify(existingKeys);
     mutate(existingKeys);

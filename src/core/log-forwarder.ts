@@ -69,6 +69,14 @@ function readExtraSecrets(
   }
 }
 
+function safeErrorMessage(error: unknown): string {
+  try {
+    return error instanceof Error ? error.message : String(error);
+  } catch {
+    return "[unprintable error]";
+  }
+}
+
 function buildEntry(
   level: LogLevel,
   message: string,
@@ -76,9 +84,9 @@ function buildEntry(
   time: string,
   extraSecrets: readonly string[],
 ): ForwardedLogEntry {
+  let safeEvent: string | undefined;
   try {
     const safeMessage = maskCredentials(message, extraSecrets);
-    let safeEvent: string | undefined;
     let data: LogFields | undefined;
     let error: LogFields | undefined;
 
@@ -119,19 +127,16 @@ function buildEntry(
       ...(error ? { error } : {}),
     };
   } catch (serializationError: unknown) {
-    const rawReason =
-      serializationError instanceof Error
-        ? serializationError.message
-        : String(serializationError);
     return {
       time,
       level: "warn",
       event: "log.serialization_failed",
       message: "Log event could not be serialized",
       data: {
+        ...(safeEvent ? { originalEvent: safeEvent } : {}),
         failedMessage: maskCredentials(message, extraSecrets),
       },
-      error: { message: maskCredentials(rawReason, extraSecrets) },
+      error: { message: maskCredentials(safeErrorMessage(serializationError), extraSecrets) },
     };
   }
 }
@@ -202,12 +207,16 @@ export function createForwardedLogger(
       try {
         await send(entry);
       } catch (forwardError: unknown) {
+        const fallbackSecrets =
+          extraSecrets.length === 0
+            ? readExtraSecrets(secrets)
+            : [...extraSecrets, ...readExtraSecrets(secrets)];
         writeFallbackConsole(
           fallbackConsole ?? defaultConsole(),
           label,
           entry,
           forwardError,
-          readExtraSecrets(secrets),
+          fallbackSecrets,
         );
       }
     });

@@ -306,7 +306,7 @@ function sanitizeInner(
     return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
   }
   if (value instanceof RegExp) {
-    return maskCredentials(value.toString(), extraSecrets);
+    return maskCredentials(value.toString().replace(/\\\//g, "/"), extraSecrets);
   }
   if (value instanceof ArrayBuffer) {
     return `[ArrayBuffer bytes=${value.byteLength}]`;

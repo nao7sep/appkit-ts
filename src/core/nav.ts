@@ -186,15 +186,16 @@ export function formatShortcutKey(key: string): string {
 
 const ASCII_LETTER_RE = /^[a-z]$/i;
 const NON_ASCII_RE = /[^\x00-\x7f]/;
+const LATIN_SCRIPT_RE = /\p{Script=Latin}/u;
 const PHYSICAL_KEY_LETTER_RE = /^Key([A-Z])$/;
 
 /**
  * Resolve the lowercase ASCII shortcut letter (`a`–`z`) for a raw key event.
  * Uses `event.key` when it is an ASCII letter so rearranged Latin layouts
  * (AZERTY, Dvorak, Colemak) follow the printed key. Falls back to physical
- * `KeyA`–`KeyZ` only when `event.key` is non-ASCII or unmapped, so ASCII
- * punctuation on a letter key (e.g. AZERTY `,` on `KeyM`) never misfires a
- * letter shortcut.
+ * `KeyA`–`KeyZ` only when `event.key` is non-Latin or unmapped, so ASCII
+ * punctuation (e.g. AZERTY `,` on `KeyM`), accented Latin letters (e.g. BÉPO
+ * `é` on `KeyW`), and dead keys never misfire an unrelated letter shortcut.
  */
 export function shortcutLetter(event: {
   readonly key?: string;
@@ -204,13 +205,12 @@ export function shortcutLetter(event: {
   if (ASCII_LETTER_RE.test(key)) {
     return key.toLowerCase();
   }
-  const isUnmapped =
+  const isNonLatinOrUnmapped =
     key === "" ||
     key === "Unidentified" ||
     key === "Process" ||
-    key === "Dead" ||
-    NON_ASCII_RE.test(key);
-  if (!isUnmapped) return null;
+    (NON_ASCII_RE.test(key) && !LATIN_SCRIPT_RE.test(key));
+  if (!isNonLatinOrUnmapped) return null;
   const match = event.code ? PHYSICAL_KEY_LETTER_RE.exec(event.code) : null;
   return match?.[1] ? match[1].toLowerCase() : null;
 }

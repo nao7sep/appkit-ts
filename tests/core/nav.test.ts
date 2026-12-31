@@ -98,15 +98,19 @@ describe("core/nav", () => {
     expect(shortcutLetter({ key: " ", code: "KeyA" })).toBeNull();
     expect(shortcutLetter({ key: "Enter", code: "KeyM" })).toBeNull();
 
+    // Accented Latin letters and dead keys stay on their Latin layout (no fallback)
+    expect(shortcutLetter({ key: "é", code: "KeyW" })).toBeNull();
+    expect(shortcutLetter({ key: "ü", code: "KeyU" })).toBeNull();
+    expect(shortcutLetter({ key: "Dead", code: "KeyY" })).toBeNull();
+
     // Non-Latin layouts fall back to physical KeyA–KeyZ
     expect(shortcutLetter({ key: "т", code: "KeyN" })).toBe("n");
     expect(shortcutLetter({ key: "ㄴ", code: "KeyS" })).toBe("s");
     expect(shortcutLetter({ key: "ら", code: "KeyO" })).toBe("o");
 
-    // Unmapped/empty/dead keys fall back only for KeyA–KeyZ
+    // Unmapped/empty keys fall back only for KeyA–KeyZ
     expect(shortcutLetter({ key: "Unidentified", code: "KeyG" })).toBe("g");
     expect(shortcutLetter({ key: "Process", code: "KeyG" })).toBe("g");
-    expect(shortcutLetter({ key: "Dead", code: "KeyG" })).toBe("g");
     expect(shortcutLetter({ key: "", code: "KeyG" })).toBe("g");
     expect(shortcutLetter({ code: "KeyG" })).toBe("g");
     expect(shortcutLetter({ key: "Unidentified", code: "Digit1" })).toBeNull();

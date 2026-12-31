@@ -95,6 +95,7 @@ import {
   acquireSingleInstance,
   applyThemePreference,
   buildApplicationMenuTemplate,
+  buildTextContextMenuTemplate,
   cancelOpenMessageDialogs,
   configureFrameworkStorage,
   createWindowWithUsablePersistedBounds,
@@ -307,6 +308,175 @@ describe("electron/menu", () => {
     });
     const linuxHelp = linuxWithHelp.find((m) => m.role === "help");
     expect(linuxHelp?.submenu).toEqual([]);
+  });
+
+  it("builds localized text context menus for editable fields, selections, and spellcheck", () => {
+    const labels = {
+      undo: "元に戻す",
+      redo: "やり直す",
+      cut: "切り取り",
+      copy: "コピー",
+      paste: "貼り付け",
+      selectAll: "すべて選択",
+      noSuggestions: "候補なし",
+    };
+    const editFlags = {
+      canUndo: false,
+      canRedo: false,
+      canCut: true,
+      canCopy: true,
+      canPaste: true,
+      canSelectAll: true,
+    };
+    const replaceMisspelling = vi.fn();
+
+    // Non-editable without non-whitespace selection returns empty template.
+    expect(
+      buildTextContextMenuTemplate({
+        params: {
+          isEditable: false,
+          selectionText: "",
+          misspelledWord: "",
+          dictionarySuggestions: [],
+          editFlags,
+        },
+        labels,
+        replaceMisspelling,
+      }),
+    ).toEqual([]);
+    expect(
+      buildTextContextMenuTemplate({
+        params: {
+          isEditable: false,
+          selectionText: "   \n\t ",
+          misspelledWord: "",
+          dictionarySuggestions: [],
+          editFlags,
+        },
+        labels,
+        replaceMisspelling,
+      }),
+    ).toEqual([]);
+
+    // Non-editable with selection returns Copy honoring canCopy.
+    expect(
+      buildTextContextMenuTemplate({
+        params: {
+          isEditable: false,
+          selectionText: "hello",
+          misspelledWord: "",
+          dictionarySuggestions: [],
+          editFlags: { ...editFlags, canCopy: true },
+        },
+        labels,
+        replaceMisspelling,
+      }),
+    ).toEqual([{ role: "copy", label: "コピー", enabled: true }]);
+
+    // Editable with disabled undo/redo keeps them by default.
+    const defaultEditable = buildTextContextMenuTemplate({
+      params: {
+        isEditable: true,
+        selectionText: "",
+        misspelledWord: "",
+        dictionarySuggestions: [],
+        editFlags,
+      },
+      labels,
+      replaceMisspelling,
+    });
+    expect(defaultEditable).toEqual([
+      { role: "undo", label: "元に戻す", enabled: false },
+      { role: "redo", label: "やり直す", enabled: false },
+      { type: "separator" },
+      { role: "cut", label: "切り取り", enabled: true },
+      { role: "copy", label: "コピー", enabled: true },
+      { role: "paste", label: "貼り付け", enabled: true },
+      { type: "separator" },
+      { role: "selectAll", label: "すべて選択", enabled: true },
+    ]);
+
+    // hideDisabledUndoRedo omits undo, redo, and their separator only when both are disabled.
+    const hiddenUndoRedo = buildTextContextMenuTemplate({
+      params: {
+        isEditable: true,
+        selectionText: "",
+        misspelledWord: "",
+        dictionarySuggestions: [],
+        editFlags,
+      },
+      labels,
+      replaceMisspelling,
+      hideDisabledUndoRedo: true,
+    });
+    expect(hiddenUndoRedo.map((item) => item.role ?? item.type)).toEqual([
+      "cut",
+      "copy",
+      "paste",
+      "separator",
+      "selectAll",
+    ]);
+
+    const partialUndo = buildTextContextMenuTemplate({
+      params: {
+        isEditable: true,
+        selectionText: "",
+        misspelledWord: "",
+        dictionarySuggestions: [],
+        editFlags: { ...editFlags, canUndo: true },
+      },
+      labels,
+      replaceMisspelling,
+      hideDisabledUndoRedo: true,
+    });
+    expect(partialUndo.map((item) => item.role ?? item.type)).toEqual([
+      "undo",
+      "redo",
+      "separator",
+      "cut",
+      "copy",
+      "paste",
+      "separator",
+      "selectAll",
+    ]);
+    expect(partialUndo[0]?.enabled).toBe(true);
+    expect(partialUndo[1]?.enabled).toBe(false);
+
+    // Spellcheck suggestions invoke replaceMisspelling; empty suggestions show disabled fallback.
+    const withSuggestions = buildTextContextMenuTemplate({
+      params: {
+        isEditable: true,
+        selectionText: "teh",
+        misspelledWord: "teh",
+        dictionarySuggestions: ["the", "ten"],
+        editFlags,
+      },
+      labels,
+      replaceMisspelling,
+      hideDisabledUndoRedo: true,
+    });
+    expect(withSuggestions[0]?.label).toBe("the");
+    expect(withSuggestions[1]?.label).toBe("ten");
+    expect(withSuggestions[2]).toEqual({ type: "separator" });
+    withSuggestions[1]?.click?.(undefined as never, undefined as never, undefined as never);
+    expect(replaceMisspelling).toHaveBeenCalledWith("ten");
+
+    const withoutSuggestions = buildTextContextMenuTemplate({
+      params: {
+        isEditable: true,
+        selectionText: "xyzzy",
+        misspelledWord: "xyzzy",
+        dictionarySuggestions: [],
+        editFlags,
+      },
+      labels: {},
+      replaceMisspelling,
+      hideDisabledUndoRedo: true,
+    });
+    expect(withoutSuggestions[0]).toEqual({ label: "No suggestions", enabled: false });
+    expect(withoutSuggestions[1]).toEqual({ type: "separator" });
+    expect("label" in withoutSuggestions[2]!).toBe(false);
+    expect(withoutSuggestions[2]?.role).toBe("cut");
   });
 });
 

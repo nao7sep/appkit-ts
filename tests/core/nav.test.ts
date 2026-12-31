@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ZOOM_DEFAULT,
   ZOOM_LEVELS,
@@ -6,6 +6,7 @@ import {
   ZOOM_MIN,
   currentCompositeIndex,
   formatShortcutKey,
+  isApplePlatform,
   isZoomOutKey,
   isZoomResetKey,
   modifierWord,
@@ -75,5 +76,59 @@ describe("core/nav", () => {
     expect(formatShortcutKey(",")).toBe("Comma");
     expect(formatShortcutKey("k")).toBe("K");
     expect(formatShortcutKey("Enter")).toBe("Enter");
+  });
+
+  describe("isApplePlatform", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("detects Apple platforms from explicit strings and navigator hints", () => {
+      expect(isApplePlatform("darwin")).toBe(true);
+      expect(isApplePlatform("MacIntel")).toBe(true);
+      expect(isApplePlatform("macOS")).toBe(true);
+      expect(isApplePlatform("iPhone")).toBe(true);
+      expect(isApplePlatform("iPad")).toBe(true);
+      expect(isApplePlatform("iPod")).toBe(true);
+      expect(isApplePlatform("win32")).toBe(false);
+      expect(isApplePlatform("Win32")).toBe(false);
+      expect(isApplePlatform("linux")).toBe(false);
+      expect(isApplePlatform(null)).toBe(false);
+
+      expect(isApplePlatform({ platform: "MacIntel" })).toBe(true);
+      expect(
+        isApplePlatform({
+          platform: "",
+          userAgentData: { platform: "macOS" },
+          userAgent: "Linux",
+        }),
+      ).toBe(true);
+      expect(
+        isApplePlatform({
+          platform: "",
+          userAgentData: { platform: "" },
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        }),
+      ).toBe(true);
+      expect(
+        isApplePlatform({
+          platform: "Win32",
+          userAgentData: { platform: "Windows" },
+          userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        }),
+      ).toBe(false);
+      expect(isApplePlatform({})).toBe(false);
+    });
+
+    it("reads globalThis.navigator on each call and returns false when undefined", () => {
+      vi.stubGlobal("navigator", undefined);
+      expect(isApplePlatform()).toBe(false);
+
+      vi.stubGlobal("navigator", { platform: "MacIntel" });
+      expect(isApplePlatform()).toBe(true);
+
+      vi.stubGlobal("navigator", { platform: "Win32" });
+      expect(isApplePlatform()).toBe(false);
+    });
   });
 });

@@ -135,6 +135,33 @@ export function isZoomResetKey(event: ZoomKeyEventLike, isApple: boolean): boole
   return event.key === "0" || event.code === "Digit0";
 }
 
+export interface PlatformHint {
+  readonly platform?: string;
+  readonly userAgentData?: { readonly platform?: string };
+  readonly userAgent?: string;
+}
+
+const APPLE_PLATFORM_RE = /Mac|iPhone|iPad|iPod|darwin/i;
+
+/**
+ * Detect Apple platforms (macOS, iOS, iPadOS) from an explicit platform string,
+ * a Navigator-like hint, or `globalThis.navigator`. Evaluated on each call and
+ * returns `false` when no platform information is available (e.g. Node/SSR).
+ */
+export function isApplePlatform(hint?: string | PlatformHint | null): boolean {
+  if (typeof hint === "string") {
+    return APPLE_PLATFORM_RE.test(hint);
+  }
+  const source: PlatformHint | undefined =
+    hint === undefined
+      ? (globalThis as { navigator?: PlatformHint }).navigator
+      : (hint ?? undefined);
+  if (!source) return false;
+  const label =
+    source.platform || source.userAgentData?.platform || source.userAgent || "";
+  return APPLE_PLATFORM_RE.test(label);
+}
+
 export function modifierWord(isApple: boolean): "Cmd" | "Ctrl" {
   return isApple ? "Cmd" : "Ctrl";
 }

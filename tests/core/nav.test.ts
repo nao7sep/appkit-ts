@@ -117,6 +117,13 @@ describe("core/nav", () => {
           userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
         }),
       ).toBe(false);
+      expect(
+        isApplePlatform({
+          platform: "",
+          userAgentData: { platform: "" },
+          userAgent: "Mozilla/5.0 (darwin) AppleWebKit/537.36 (KHTML, like Gecko) jsdom/26.0.0",
+        }),
+      ).toBe(false);
       expect(isApplePlatform({})).toBe(false);
     });
 

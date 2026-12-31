@@ -141,7 +141,8 @@ export interface PlatformHint {
   readonly userAgent?: string;
 }
 
-const APPLE_PLATFORM_RE = /Mac|iPhone|iPad|iPod|darwin/i;
+const APPLE_PLATFORM_STRING_RE = /Mac|iPhone|iPad|iPod|darwin/i;
+const APPLE_NAVIGATOR_RE = /Mac|iPhone|iPad|iPod/i;
 
 /**
  * Detect Apple platforms (macOS, iOS, iPadOS) from an explicit platform string,
@@ -150,7 +151,7 @@ const APPLE_PLATFORM_RE = /Mac|iPhone|iPad|iPod|darwin/i;
  */
 export function isApplePlatform(hint?: string | PlatformHint | null): boolean {
   if (typeof hint === "string") {
-    return APPLE_PLATFORM_RE.test(hint);
+    return APPLE_PLATFORM_STRING_RE.test(hint);
   }
   const source: PlatformHint | undefined =
     hint === undefined
@@ -159,7 +160,7 @@ export function isApplePlatform(hint?: string | PlatformHint | null): boolean {
   if (!source) return false;
   const label =
     source.platform || source.userAgentData?.platform || source.userAgent || "";
-  return APPLE_PLATFORM_RE.test(label);
+  return APPLE_NAVIGATOR_RE.test(label);
 }
 
 export function modifierWord(isApple: boolean): "Cmd" | "Ctrl" {

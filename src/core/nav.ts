@@ -147,7 +147,8 @@ const APPLE_NAVIGATOR_RE = /Mac|iPhone|iPad|iPod/i;
 /**
  * Detect Apple platforms (macOS, iOS, iPadOS) from an explicit platform string,
  * a Navigator-like hint, or `globalThis.navigator`. Evaluated on each call and
- * returns `false` when no platform information is available (e.g. Node/SSR).
+ * returns `false` when no platform information is available. Server-side callers
+ * on Node 21+ (which exposes `globalThis.navigator`) should pass an explicit hint.
  */
 export function isApplePlatform(hint?: string | PlatformHint | null): boolean {
   if (typeof hint === "string") {

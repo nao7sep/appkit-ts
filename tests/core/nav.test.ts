@@ -12,6 +12,7 @@ import {
   modifierWord,
   nextIndex,
   removalFocusTargetId,
+  shortcutLetter,
   stepZoomIn,
   stepZoomOut,
 } from "../../src/core/index.js";
@@ -76,6 +77,43 @@ describe("core/nav", () => {
     expect(formatShortcutKey(",")).toBe("Comma");
     expect(formatShortcutKey("k")).toBe("K");
     expect(formatShortcutKey("Enter")).toBe("Enter");
+  });
+
+  it("resolves shortcutLetter with Latin-first matching and non-Latin fallback", () => {
+    // ASCII letters with and without code
+    expect(shortcutLetter({ key: "n" })).toBe("n");
+    expect(shortcutLetter({ key: "N" })).toBe("n");
+    expect(shortcutLetter({ key: "n", code: "KeyN" })).toBe("n");
+    expect(shortcutLetter({ key: "N", code: "KeyN" })).toBe("n");
+
+    // Rearranged Latin layouts (AZERTY/Dvorak/Colemak) follow event.key
+    expect(shortcutLetter({ key: "a", code: "KeyQ" })).toBe("a");
+    expect(shortcutLetter({ key: "F", code: "KeyU" })).toBe("f");
+
+    // ASCII punctuation and named keys never fall back to physical Key*
+    expect(shortcutLetter({ key: ",", code: "KeyM" })).toBeNull();
+    expect(shortcutLetter({ key: "/", code: "KeyS" })).toBeNull();
+    expect(shortcutLetter({ key: ".", code: "KeyM" })).toBeNull();
+    expect(shortcutLetter({ key: "1", code: "KeyA" })).toBeNull();
+    expect(shortcutLetter({ key: " ", code: "KeyA" })).toBeNull();
+    expect(shortcutLetter({ key: "Enter", code: "KeyM" })).toBeNull();
+
+    // Non-Latin layouts fall back to physical KeyA–KeyZ
+    expect(shortcutLetter({ key: "т", code: "KeyN" })).toBe("n");
+    expect(shortcutLetter({ key: "ㄴ", code: "KeyS" })).toBe("s");
+    expect(shortcutLetter({ key: "ら", code: "KeyO" })).toBe("o");
+
+    // Unmapped/empty/dead keys fall back only for KeyA–KeyZ
+    expect(shortcutLetter({ key: "Unidentified", code: "KeyG" })).toBe("g");
+    expect(shortcutLetter({ key: "Process", code: "KeyG" })).toBe("g");
+    expect(shortcutLetter({ key: "Dead", code: "KeyG" })).toBe("g");
+    expect(shortcutLetter({ key: "", code: "KeyG" })).toBe("g");
+    expect(shortcutLetter({ code: "KeyG" })).toBe("g");
+    expect(shortcutLetter({ key: "Unidentified", code: "Digit1" })).toBeNull();
+    expect(shortcutLetter({ key: "Process", code: "Enter" })).toBeNull();
+    expect(shortcutLetter({ key: "т", code: "Semicolon" })).toBeNull();
+    expect(shortcutLetter({ key: "т" })).toBeNull();
+    expect(shortcutLetter({})).toBeNull();
   });
 
   describe("isApplePlatform", () => {
